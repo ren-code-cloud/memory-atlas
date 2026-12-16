@@ -1,0 +1,8 @@
+{
+  "externalRef": "opencode://session/ses_demo123/task/3-7",
+  "candidateId": "6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2",
+  "decision": "rejected",
+  "proposalVersion": 1,
+  "note": "Duplicate of the decision already approved from the archived session.",
+  "actor": "human"
+}

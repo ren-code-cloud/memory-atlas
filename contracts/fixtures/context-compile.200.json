@@ -1,0 +1,41 @@
+{
+  "query": "migrations policy for schema changes",
+  "items": [
+    {
+      "rank": 1,
+      "memoryId": "0190c0e0-0000-7000-8000-000000000101",
+      "type": "decision",
+      "title": "Adopt forward-only additive migrations",
+      "summary": "Schema changes are additive only; destructive cleanup is a separate planned change.",
+      "content": "All schema changes ship as additive steps: new columns with backfilled defaults, new tables, new indexes. Destructive cleanup is planned separately in a later change with a documented rollback.",
+      "tags": ["migrations", "database"],
+      "origin": "human",
+      "scope": "project",
+      "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+      "projectName": "Atlas parity",
+      "similarity": 0.61,
+      "provenance": {
+        "sources": [
+          {
+            "kind": "raw_record",
+            "role": "primary",
+            "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+            "recordId": "0190c0e0-0000-7000-8000-000000000012"
+          }
+        ],
+        "retrievedVia": { "provider": "ollama", "model": "nomic-embed-text" }
+      }
+    }
+  ],
+  "omitted": [],
+  "rendered": "Context Atlas plans memory storage for: migrations policy for schema changes\n\n1. [decision] Adopt forward-only additive migrations — Schema changes are additive only; destructive cleanup is a separate planned change.",
+  "meta": {
+    "requestedBudgetChars": 4000,
+    "usedChars": 214,
+    "selectedCount": 1,
+    "retrievedCount": 1,
+    "omittedCount": 0,
+    "applicability": "skipped",
+    "retrievalProvider": { "provider": "ollama", "model": "nomic-embed-text" }
+  }
+}

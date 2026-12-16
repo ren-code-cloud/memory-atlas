@@ -1,0 +1,3006 @@
+{
+  "description": "Differential read-parity battery for the four read-only memory routes (GET /api/memories, GET /api/memories/:id, GET /api/memories/:id/relationships, GET /api/graph). TS side: server/scripts/verify-memory-read-parity.ts drives the real createApiServer offline with a seed-driven in-memory store and a dead-pinned DATABASE_URL. Rust side: core/crates/ma-server/tests/memory_read_parity.rs drives the real memory_read_router with InMemoryMemoryQueries seeded from the same JSON. Both runners assert their own recorded column per row; the Rust test additionally asserts ts == rust deep-equality per row.",
+  "notes": [
+    "Both stores consume the identical seed aggregates; list selection, filtering, ordering, and graph edge filtering are mirrored service/persistence behavior, not serialized copies.",
+    "Unscoped listing order follows projects.list() (created_at), then per-project memories (created_at), then global memories — the incumbent's union strategy.",
+    "Query strings use only percent-encoded spaces (%20); the '+' query value is outside the covered battery because Node querystring and URLSearchParams disagree on its decoding.",
+    "GET /api/memories has NO pagination or default status filter in the incumbent: unsupported/unknown keys are rejected with 400 instead.",
+    "Corpus filter default 'canonical' is applied at the handler (list) and as the fixed graph default; 'all' disables the filter.",
+    "Seed timestamps are distinct so every ORDER BY is total and deterministic.",
+    "Optional fields (corpus, knowledgeEffectiveAt, source sessionId/recordId/externalRef/excerpt/note, relationship note) are asserted as absent-versus-present, never silently nulled."
+  ],
+  "seeds": {
+    "primary": {
+      "projects": [
+        {
+          "id": "660e8400-e29b-41d4-a716-446655440001",
+          "createdAt": "2026-10-01T09:00:00.000Z"
+        },
+        {
+          "id": "660e8400-e29b-41d4-a716-446655440002",
+          "createdAt": "2026-10-02T09:00:00.000Z"
+        }
+      ],
+      "memories": [
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000001",
+          "type": "lesson",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440001",
+          "featureIds": [
+            "660e8400-e29b-41d4-a716-44665544f001"
+          ],
+          "title": "Forward-only additive migrations",
+          "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+          "summary": "Additive changes only; destructive cleanup is separate.",
+          "tags": [
+            "database",
+            "migrations"
+          ],
+          "importance": "medium",
+          "confidence": 0.9,
+          "status": "active",
+          "origin": "ai_extraction",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/3-7"
+            }
+          ],
+          "createdAt": "2026-10-03T10:00:00.000Z",
+          "updatedAt": "2026-10-03T10:00:00.000Z"
+        },
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000002",
+          "type": "decision",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440002",
+          "featureIds": [
+            "660e8400-e29b-41d4-a716-44665544f002"
+          ],
+          "title": "Token comparison is timing-safe",
+          "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+          "summary": "Bearer tokens compare timing-safely after a length gate.",
+          "tags": [
+            "api",
+            "security"
+          ],
+          "importance": "high",
+          "confidence": 1,
+          "status": "active",
+          "origin": "human",
+          "corpus": "canonical",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000c",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "https://example.com/docs/timing",
+              "excerpt": "timing-safe compare",
+              "note": "documentation excerpt"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000011",
+              "kind": "raw_record",
+              "role": "supporting",
+              "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+              "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+            }
+          ],
+          "createdAt": "2026-10-04T11:00:00.000Z",
+          "updatedAt": "2026-10-04T11:30:00.000Z",
+          "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+        },
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000003",
+          "type": "technical_knowledge",
+          "scope": "global",
+          "projectId": null,
+          "featureIds": [],
+          "title": "Global knowledge carries no project",
+          "content": "Global-scope memories have a null projectId and are visible to every project context.",
+          "summary": "Global memories have a null projectId.",
+          "tags": [
+            "database"
+          ],
+          "importance": "medium",
+          "confidence": 0.75,
+          "status": "active",
+          "origin": "human",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000d",
+              "kind": "human_entry",
+              "role": "supporting"
+            }
+          ],
+          "createdAt": "2026-10-05T10:00:00.000Z",
+          "updatedAt": "2026-10-05T10:00:00.000Z"
+        },
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000004",
+          "type": "lesson",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440001",
+          "featureIds": [],
+          "title": "Superseded migration lesson",
+          "content": "An older migration lesson replaced by a newer canonical decision.",
+          "summary": "Older lesson kept for history.",
+          "tags": [
+            "migrations"
+          ],
+          "importance": "low",
+          "confidence": 0.8,
+          "status": "superseded",
+          "origin": "ai_extraction",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000e",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/8-12"
+            }
+          ],
+          "createdAt": "2026-10-03T12:00:00.000Z",
+          "updatedAt": "2026-10-03T12:00:00.000Z"
+        },
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000005",
+          "type": "problem",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440001",
+          "featureIds": [],
+          "title": "Fixture corpus probe",
+          "content": "A fixture-corpus memory used by corpus governance fixtures.",
+          "summary": "Fixture corpus memory.",
+          "tags": [
+            "probe"
+          ],
+          "importance": "low",
+          "confidence": 0.6,
+          "status": "active",
+          "origin": "ai_extraction",
+          "corpus": "fixture",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000f",
+              "kind": "raw_record",
+              "role": "primary",
+              "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+              "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+            }
+          ],
+          "createdAt": "2026-10-03T13:00:00.000Z",
+          "updatedAt": "2026-10-03T13:00:00.000Z"
+        },
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000006",
+          "type": "requirement",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440002",
+          "featureIds": [],
+          "title": "Tag normalization is exact-match",
+          "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+          "summary": "Tag filters match exact normalized names.",
+          "tags": [
+            "migration"
+          ],
+          "importance": "medium",
+          "confidence": 0.85,
+          "status": "active",
+          "origin": "human",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000010",
+              "kind": "human_entry",
+              "role": "primary",
+              "excerpt": "owner note"
+            }
+          ],
+          "createdAt": "2026-10-04T08:00:00.000Z",
+          "updatedAt": "2026-10-04T08:00:00.000Z"
+        }
+      ],
+      "relationships": [
+        {
+          "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+          "type": "depends_on",
+          "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+          "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+          "origin": "human",
+          "confidence": 1,
+          "note": "lesson builds on the timing decision",
+          "createdAt": "2026-10-06T09:00:00.000Z"
+        },
+        {
+          "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+          "type": "similar_to",
+          "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+          "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+          "origin": "ai_suggested",
+          "confidence": 0.7,
+          "createdAt": "2026-10-06T09:01:00.000Z"
+        },
+        {
+          "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000003",
+          "type": "caused_by",
+          "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+          "targetMemoryId": "0190c0e0-0000-7000-8000-000000000004",
+          "origin": "human",
+          "confidence": 1,
+          "createdAt": "2026-10-06T09:02:00.000Z"
+        }
+      ]
+    },
+    "empty": {
+      "projects": [],
+      "memories": [],
+      "relationships": []
+    }
+  },
+  "rows": [
+    {
+      "id": "r01",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories",
+      "expect": {
+        "status": 200,
+        "note": "default corpus=canonical"
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000002",
+            "type": "decision",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f002"
+            ],
+            "title": "Token comparison is timing-safe",
+            "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+            "summary": "Bearer tokens compare timing-safely after a length gate.",
+            "tags": [
+              "api",
+              "security"
+            ],
+            "importance": "high",
+            "confidence": 1,
+            "status": "active",
+            "origin": "human",
+            "corpus": "canonical",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000c",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "https://example.com/docs/timing",
+                "excerpt": "timing-safe compare",
+                "note": "documentation excerpt"
+              },
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000011",
+                "kind": "raw_record",
+                "role": "supporting",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-04T11:00:00.000Z",
+            "updatedAt": "2026-10-04T11:30:00.000Z",
+            "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000002",
+            "type": "decision",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f002"
+            ],
+            "title": "Token comparison is timing-safe",
+            "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+            "summary": "Bearer tokens compare timing-safely after a length gate.",
+            "tags": [
+              "api",
+              "security"
+            ],
+            "importance": "high",
+            "confidence": 1,
+            "status": "active",
+            "origin": "human",
+            "corpus": "canonical",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000c",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "https://example.com/docs/timing",
+                "excerpt": "timing-safe compare",
+                "note": "documentation excerpt"
+              },
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000011",
+                "kind": "raw_record",
+                "role": "supporting",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-04T11:00:00.000Z",
+            "updatedAt": "2026-10-04T11:30:00.000Z",
+            "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r02",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?projectId=660e8400-e29b-41d4-a716-446655440001",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r03",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?projectId=null",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r04",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?scope=global",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r05",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?status=superseded",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r06",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?type=lesson",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r07",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?tag=%20Migration%20",
+      "expect": {
+        "status": 200,
+        "note": "tag normalizes to 'migration'; exact-match; 'migrations' does not match"
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r08",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?corpus=fixture",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000005",
+            "type": "problem",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Fixture corpus probe",
+            "content": "A fixture-corpus memory used by corpus governance fixtures.",
+            "summary": "Fixture corpus memory.",
+            "tags": [
+              "probe"
+            ],
+            "importance": "low",
+            "confidence": 0.6,
+            "status": "active",
+            "origin": "ai_extraction",
+            "corpus": "fixture",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000f",
+                "kind": "raw_record",
+                "role": "primary",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-03T13:00:00.000Z",
+            "updatedAt": "2026-10-03T13:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000005",
+            "type": "problem",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Fixture corpus probe",
+            "content": "A fixture-corpus memory used by corpus governance fixtures.",
+            "summary": "Fixture corpus memory.",
+            "tags": [
+              "probe"
+            ],
+            "importance": "low",
+            "confidence": 0.6,
+            "status": "active",
+            "origin": "ai_extraction",
+            "corpus": "fixture",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000f",
+                "kind": "raw_record",
+                "role": "primary",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-03T13:00:00.000Z",
+            "updatedAt": "2026-10-03T13:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r09",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?corpus=all",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000005",
+            "type": "problem",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Fixture corpus probe",
+            "content": "A fixture-corpus memory used by corpus governance fixtures.",
+            "summary": "Fixture corpus memory.",
+            "tags": [
+              "probe"
+            ],
+            "importance": "low",
+            "confidence": 0.6,
+            "status": "active",
+            "origin": "ai_extraction",
+            "corpus": "fixture",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000f",
+                "kind": "raw_record",
+                "role": "primary",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-03T13:00:00.000Z",
+            "updatedAt": "2026-10-03T13:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000002",
+            "type": "decision",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f002"
+            ],
+            "title": "Token comparison is timing-safe",
+            "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+            "summary": "Bearer tokens compare timing-safely after a length gate.",
+            "tags": [
+              "api",
+              "security"
+            ],
+            "importance": "high",
+            "confidence": 1,
+            "status": "active",
+            "origin": "human",
+            "corpus": "canonical",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000c",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "https://example.com/docs/timing",
+                "excerpt": "timing-safe compare",
+                "note": "documentation excerpt"
+              },
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000011",
+                "kind": "raw_record",
+                "role": "supporting",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-04T11:00:00.000Z",
+            "updatedAt": "2026-10-04T11:30:00.000Z",
+            "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000005",
+            "type": "problem",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Fixture corpus probe",
+            "content": "A fixture-corpus memory used by corpus governance fixtures.",
+            "summary": "Fixture corpus memory.",
+            "tags": [
+              "probe"
+            ],
+            "importance": "low",
+            "confidence": 0.6,
+            "status": "active",
+            "origin": "ai_extraction",
+            "corpus": "fixture",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000f",
+                "kind": "raw_record",
+                "role": "primary",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-03T13:00:00.000Z",
+            "updatedAt": "2026-10-03T13:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000002",
+            "type": "decision",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f002"
+            ],
+            "title": "Token comparison is timing-safe",
+            "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+            "summary": "Bearer tokens compare timing-safely after a length gate.",
+            "tags": [
+              "api",
+              "security"
+            ],
+            "importance": "high",
+            "confidence": 1,
+            "status": "active",
+            "origin": "human",
+            "corpus": "canonical",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000c",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "https://example.com/docs/timing",
+                "excerpt": "timing-safe compare",
+                "note": "documentation excerpt"
+              },
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000011",
+                "kind": "raw_record",
+                "role": "supporting",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-04T11:00:00.000Z",
+            "updatedAt": "2026-10-04T11:30:00.000Z",
+            "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r10",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?projectId=null&status=active",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r11",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?limit=5",
+      "expect": {
+        "status": 400,
+        "note": "no pagination on the list route; unknown key rejected"
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "query contains unsupported field \"limit\""
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "query contains unsupported field \"limit\""
+        }
+      }
+    },
+    {
+      "id": "r12",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?scope=global&scope=project",
+      "expect": {
+        "status": 400,
+        "note": "repeated key surfaces as array in Express"
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "scope must be a single query value"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "scope must be a single query value"
+        }
+      }
+    },
+    {
+      "id": "r13",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?scope=world",
+      "expect": {
+        "status": 400
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "scope must be one of: project, global"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "scope must be one of: project, global"
+        }
+      }
+    },
+    {
+      "id": "r14",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?projectId=not-a-uuid",
+      "expect": {
+        "status": 400
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "malformed_identifier",
+          "message": "projectId must be a valid UUID"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "malformed_identifier",
+          "message": "projectId must be a valid UUID"
+        }
+      }
+    },
+    {
+      "id": "r15",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?tag=%20%20",
+      "expect": {
+        "status": 400,
+        "note": "whitespace-only tag fails requiredString"
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "tag must be a non-empty string of at most 200 characters"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "tag must be a non-empty string of at most 200 characters"
+        }
+      }
+    },
+    {
+      "id": "r16",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000002",
+      "expect": {
+        "status": 200,
+        "note": "explicit corpus + knowledgeEffectiveAt + excerpt/note source"
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "id": "0190c0e0-0000-7000-8000-000000000002",
+          "type": "decision",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440002",
+          "featureIds": [
+            "660e8400-e29b-41d4-a716-44665544f002"
+          ],
+          "title": "Token comparison is timing-safe",
+          "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+          "summary": "Bearer tokens compare timing-safely after a length gate.",
+          "tags": [
+            "api",
+            "security"
+          ],
+          "importance": "high",
+          "confidence": 1,
+          "status": "active",
+          "origin": "human",
+          "corpus": "canonical",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000c",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "https://example.com/docs/timing",
+              "excerpt": "timing-safe compare",
+              "note": "documentation excerpt"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000011",
+              "kind": "raw_record",
+              "role": "supporting",
+              "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+              "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+            }
+          ],
+          "createdAt": "2026-10-04T11:00:00.000Z",
+          "updatedAt": "2026-10-04T11:30:00.000Z",
+          "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "id": "0190c0e0-0000-7000-8000-000000000002",
+          "type": "decision",
+          "scope": "project",
+          "projectId": "660e8400-e29b-41d4-a716-446655440002",
+          "featureIds": [
+            "660e8400-e29b-41d4-a716-44665544f002"
+          ],
+          "title": "Token comparison is timing-safe",
+          "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+          "summary": "Bearer tokens compare timing-safely after a length gate.",
+          "tags": [
+            "api",
+            "security"
+          ],
+          "importance": "high",
+          "confidence": 1,
+          "status": "active",
+          "origin": "human",
+          "corpus": "canonical",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000c",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "https://example.com/docs/timing",
+              "excerpt": "timing-safe compare",
+              "note": "documentation excerpt"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000011",
+              "kind": "raw_record",
+              "role": "supporting",
+              "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+              "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+            }
+          ],
+          "createdAt": "2026-10-04T11:00:00.000Z",
+          "updatedAt": "2026-10-04T11:30:00.000Z",
+          "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "r17",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000003",
+      "expect": {
+        "status": 200,
+        "note": "global memory; human_entry source without optional fields"
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "id": "0190c0e0-0000-7000-8000-000000000003",
+          "type": "technical_knowledge",
+          "scope": "global",
+          "projectId": null,
+          "featureIds": [],
+          "title": "Global knowledge carries no project",
+          "content": "Global-scope memories have a null projectId and are visible to every project context.",
+          "summary": "Global memories have a null projectId.",
+          "tags": [
+            "database"
+          ],
+          "importance": "medium",
+          "confidence": 0.75,
+          "status": "active",
+          "origin": "human",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000d",
+              "kind": "human_entry",
+              "role": "supporting"
+            }
+          ],
+          "createdAt": "2026-10-05T10:00:00.000Z",
+          "updatedAt": "2026-10-05T10:00:00.000Z"
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "id": "0190c0e0-0000-7000-8000-000000000003",
+          "type": "technical_knowledge",
+          "scope": "global",
+          "projectId": null,
+          "featureIds": [],
+          "title": "Global knowledge carries no project",
+          "content": "Global-scope memories have a null projectId and are visible to every project context.",
+          "summary": "Global memories have a null projectId.",
+          "tags": [
+            "database"
+          ],
+          "importance": "medium",
+          "confidence": 0.75,
+          "status": "active",
+          "origin": "human",
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000d",
+              "kind": "human_entry",
+              "role": "supporting"
+            }
+          ],
+          "createdAt": "2026-10-05T10:00:00.000Z",
+          "updatedAt": "2026-10-05T10:00:00.000Z"
+        }
+      }
+    },
+    {
+      "id": "r18",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000099",
+      "expect": {
+        "status": 404
+      },
+      "ts": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "Memory \"0190c0e0-0000-7000-8000-000000000099\" was not found"
+        }
+      },
+      "rust": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "Memory \"0190c0e0-0000-7000-8000-000000000099\" was not found"
+        }
+      }
+    },
+    {
+      "id": "r19",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/zzz",
+      "expect": {
+        "status": 400
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "malformed_identifier",
+          "message": "memoryId must be a valid UUID"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "malformed_identifier",
+          "message": "memoryId must be a valid UUID"
+        }
+      }
+    },
+    {
+      "id": "r20",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000002/relationships",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "outgoing": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+              "type": "similar_to",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "origin": "ai_suggested",
+              "confidence": 0.7,
+              "createdAt": "2026-10-06T09:01:00.000Z"
+            }
+          ],
+          "incoming": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+              "type": "depends_on",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "origin": "human",
+              "confidence": 1,
+              "note": "lesson builds on the timing decision",
+              "createdAt": "2026-10-06T09:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "outgoing": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+              "type": "similar_to",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "origin": "ai_suggested",
+              "confidence": 0.7,
+              "createdAt": "2026-10-06T09:01:00.000Z"
+            }
+          ],
+          "incoming": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+              "type": "depends_on",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "origin": "human",
+              "confidence": 1,
+              "createdAt": "2026-10-06T09:00:00.000Z",
+              "note": "lesson builds on the timing decision"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "r21",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000001/relationships",
+      "expect": {
+        "status": 200,
+        "note": "outgoing only"
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "outgoing": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+              "type": "depends_on",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "origin": "human",
+              "confidence": 1,
+              "note": "lesson builds on the timing decision",
+              "createdAt": "2026-10-06T09:00:00.000Z"
+            }
+          ],
+          "incoming": []
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "outgoing": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+              "type": "depends_on",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "origin": "human",
+              "confidence": 1,
+              "createdAt": "2026-10-06T09:00:00.000Z",
+              "note": "lesson builds on the timing decision"
+            }
+          ],
+          "incoming": []
+        }
+      }
+    },
+    {
+      "id": "r22",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000003/relationships",
+      "expect": {
+        "status": 200,
+        "note": "incoming and outgoing"
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "outgoing": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000003",
+              "type": "caused_by",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000004",
+              "origin": "human",
+              "confidence": 1,
+              "createdAt": "2026-10-06T09:02:00.000Z"
+            }
+          ],
+          "incoming": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+              "type": "similar_to",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "origin": "ai_suggested",
+              "confidence": 0.7,
+              "createdAt": "2026-10-06T09:01:00.000Z"
+            }
+          ]
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "outgoing": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000003",
+              "type": "caused_by",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000004",
+              "origin": "human",
+              "confidence": 1,
+              "createdAt": "2026-10-06T09:02:00.000Z"
+            }
+          ],
+          "incoming": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+              "type": "similar_to",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "origin": "ai_suggested",
+              "confidence": 0.7,
+              "createdAt": "2026-10-06T09:01:00.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "r23",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000099/relationships",
+      "expect": {
+        "status": 404
+      },
+      "ts": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "Memory \"0190c0e0-0000-7000-8000-000000000099\" was not found"
+        }
+      },
+      "rust": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "Memory \"0190c0e0-0000-7000-8000-000000000099\" was not found"
+        }
+      }
+    },
+    {
+      "id": "r24",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/graph",
+      "expect": {
+        "status": 200,
+        "note": "active+canonical nodes only; edges filtered to included endpoints"
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "memories": [
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000001",
+              "type": "lesson",
+              "scope": "project",
+              "projectId": "660e8400-e29b-41d4-a716-446655440001",
+              "featureIds": [
+                "660e8400-e29b-41d4-a716-44665544f001"
+              ],
+              "title": "Forward-only additive migrations",
+              "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+              "summary": "Additive changes only; destructive cleanup is separate.",
+              "tags": [
+                "database",
+                "migrations"
+              ],
+              "importance": "medium",
+              "confidence": 0.9,
+              "status": "active",
+              "origin": "ai_extraction",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-00000000000b",
+                  "kind": "external",
+                  "role": "primary",
+                  "externalRef": "opencode://session/ses_demo123/task/3-7"
+                }
+              ],
+              "createdAt": "2026-10-03T10:00:00.000Z",
+              "updatedAt": "2026-10-03T10:00:00.000Z"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000006",
+              "type": "requirement",
+              "scope": "project",
+              "projectId": "660e8400-e29b-41d4-a716-446655440002",
+              "featureIds": [],
+              "title": "Tag normalization is exact-match",
+              "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+              "summary": "Tag filters match exact normalized names.",
+              "tags": [
+                "migration"
+              ],
+              "importance": "medium",
+              "confidence": 0.85,
+              "status": "active",
+              "origin": "human",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-000000000010",
+                  "kind": "human_entry",
+                  "role": "primary",
+                  "excerpt": "owner note"
+                }
+              ],
+              "createdAt": "2026-10-04T08:00:00.000Z",
+              "updatedAt": "2026-10-04T08:00:00.000Z"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000002",
+              "type": "decision",
+              "scope": "project",
+              "projectId": "660e8400-e29b-41d4-a716-446655440002",
+              "featureIds": [
+                "660e8400-e29b-41d4-a716-44665544f002"
+              ],
+              "title": "Token comparison is timing-safe",
+              "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+              "summary": "Bearer tokens compare timing-safely after a length gate.",
+              "tags": [
+                "api",
+                "security"
+              ],
+              "importance": "high",
+              "confidence": 1,
+              "status": "active",
+              "origin": "human",
+              "corpus": "canonical",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-00000000000c",
+                  "kind": "external",
+                  "role": "primary",
+                  "externalRef": "https://example.com/docs/timing",
+                  "excerpt": "timing-safe compare",
+                  "note": "documentation excerpt"
+                },
+                {
+                  "id": "0190c0e0-0000-7000-8000-000000000011",
+                  "kind": "raw_record",
+                  "role": "supporting",
+                  "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                  "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+                }
+              ],
+              "createdAt": "2026-10-04T11:00:00.000Z",
+              "updatedAt": "2026-10-04T11:30:00.000Z",
+              "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000003",
+              "type": "technical_knowledge",
+              "scope": "global",
+              "projectId": null,
+              "featureIds": [],
+              "title": "Global knowledge carries no project",
+              "content": "Global-scope memories have a null projectId and are visible to every project context.",
+              "summary": "Global memories have a null projectId.",
+              "tags": [
+                "database"
+              ],
+              "importance": "medium",
+              "confidence": 0.75,
+              "status": "active",
+              "origin": "human",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-00000000000d",
+                  "kind": "human_entry",
+                  "role": "supporting"
+                }
+              ],
+              "createdAt": "2026-10-05T10:00:00.000Z",
+              "updatedAt": "2026-10-05T10:00:00.000Z"
+            }
+          ],
+          "relationships": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+              "type": "depends_on",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "origin": "human",
+              "confidence": 1,
+              "note": "lesson builds on the timing decision",
+              "createdAt": "2026-10-06T09:00:00.000Z"
+            },
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+              "type": "similar_to",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "origin": "ai_suggested",
+              "confidence": 0.7,
+              "createdAt": "2026-10-06T09:01:00.000Z"
+            }
+          ]
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "memories": [
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000001",
+              "type": "lesson",
+              "scope": "project",
+              "projectId": "660e8400-e29b-41d4-a716-446655440001",
+              "featureIds": [
+                "660e8400-e29b-41d4-a716-44665544f001"
+              ],
+              "title": "Forward-only additive migrations",
+              "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+              "summary": "Additive changes only; destructive cleanup is separate.",
+              "tags": [
+                "database",
+                "migrations"
+              ],
+              "importance": "medium",
+              "confidence": 0.9,
+              "status": "active",
+              "origin": "ai_extraction",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-00000000000b",
+                  "kind": "external",
+                  "role": "primary",
+                  "externalRef": "opencode://session/ses_demo123/task/3-7"
+                }
+              ],
+              "createdAt": "2026-10-03T10:00:00.000Z",
+              "updatedAt": "2026-10-03T10:00:00.000Z"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000006",
+              "type": "requirement",
+              "scope": "project",
+              "projectId": "660e8400-e29b-41d4-a716-446655440002",
+              "featureIds": [],
+              "title": "Tag normalization is exact-match",
+              "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+              "summary": "Tag filters match exact normalized names.",
+              "tags": [
+                "migration"
+              ],
+              "importance": "medium",
+              "confidence": 0.85,
+              "status": "active",
+              "origin": "human",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-000000000010",
+                  "kind": "human_entry",
+                  "role": "primary",
+                  "excerpt": "owner note"
+                }
+              ],
+              "createdAt": "2026-10-04T08:00:00.000Z",
+              "updatedAt": "2026-10-04T08:00:00.000Z"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000002",
+              "type": "decision",
+              "scope": "project",
+              "projectId": "660e8400-e29b-41d4-a716-446655440002",
+              "featureIds": [
+                "660e8400-e29b-41d4-a716-44665544f002"
+              ],
+              "title": "Token comparison is timing-safe",
+              "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+              "summary": "Bearer tokens compare timing-safely after a length gate.",
+              "tags": [
+                "api",
+                "security"
+              ],
+              "importance": "high",
+              "confidence": 1,
+              "status": "active",
+              "origin": "human",
+              "corpus": "canonical",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-00000000000c",
+                  "kind": "external",
+                  "role": "primary",
+                  "externalRef": "https://example.com/docs/timing",
+                  "excerpt": "timing-safe compare",
+                  "note": "documentation excerpt"
+                },
+                {
+                  "id": "0190c0e0-0000-7000-8000-000000000011",
+                  "kind": "raw_record",
+                  "role": "supporting",
+                  "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                  "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+                }
+              ],
+              "createdAt": "2026-10-04T11:00:00.000Z",
+              "updatedAt": "2026-10-04T11:30:00.000Z",
+              "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+            },
+            {
+              "id": "0190c0e0-0000-7000-8000-000000000003",
+              "type": "technical_knowledge",
+              "scope": "global",
+              "projectId": null,
+              "featureIds": [],
+              "title": "Global knowledge carries no project",
+              "content": "Global-scope memories have a null projectId and are visible to every project context.",
+              "summary": "Global memories have a null projectId.",
+              "tags": [
+                "database"
+              ],
+              "importance": "medium",
+              "confidence": 0.75,
+              "status": "active",
+              "origin": "human",
+              "sources": [
+                {
+                  "id": "0190c0e0-0000-7000-8000-00000000000d",
+                  "kind": "human_entry",
+                  "role": "supporting"
+                }
+              ],
+              "createdAt": "2026-10-05T10:00:00.000Z",
+              "updatedAt": "2026-10-05T10:00:00.000Z"
+            }
+          ],
+          "relationships": [
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000001",
+              "type": "depends_on",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "origin": "human",
+              "confidence": 1,
+              "createdAt": "2026-10-06T09:00:00.000Z",
+              "note": "lesson builds on the timing decision"
+            },
+            {
+              "id": "a0eebc99-9c0b-4ef8-bb6d-6ea9b4000002",
+              "type": "similar_to",
+              "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000002",
+              "targetMemoryId": "0190c0e0-0000-7000-8000-000000000003",
+              "origin": "ai_suggested",
+              "confidence": 0.7,
+              "createdAt": "2026-10-06T09:01:00.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "r25",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/graph?projectId=660e8400-e29b-41d4-a716-446655440001",
+      "expect": {
+        "status": 400,
+        "note": "graph accepts no query keys"
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "query contains unsupported field \"projectId\""
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "validation_failed",
+          "message": "query contains unsupported field \"projectId\""
+        }
+      }
+    },
+    {
+      "id": "r26",
+      "surface": "anon",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories?projectId=",
+      "expect": {
+        "status": 400,
+        "note": "empty value fails UUID check"
+      },
+      "ts": {
+        "status": 400,
+        "body": {
+          "error": "malformed_identifier",
+          "message": "projectId must be a valid UUID"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "malformed_identifier",
+          "message": "projectId must be a valid UUID"
+        }
+      }
+    },
+    {
+      "id": "r27",
+      "surface": "anon",
+      "seedSet": "empty",
+      "method": "GET",
+      "path": "/api/memories",
+      "expect": {
+        "status": 200,
+        "note": "empty result set"
+      },
+      "ts": {
+        "status": 200,
+        "body": []
+      },
+      "rust": {
+        "status": 200,
+        "body": []
+      }
+    },
+    {
+      "id": "r28",
+      "surface": "anon",
+      "seedSet": "empty",
+      "method": "GET",
+      "path": "/api/graph",
+      "expect": {
+        "status": 200,
+        "note": "empty graph"
+      },
+      "ts": {
+        "status": 200,
+        "body": {
+          "memories": [],
+          "relationships": []
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "memories": [],
+          "relationships": []
+        }
+      }
+    },
+    {
+      "id": "r29",
+      "surface": "anon",
+      "seedSet": "empty",
+      "method": "GET",
+      "path": "/api/memories/0190c0e0-0000-7000-8000-000000000001/relationships",
+      "expect": {
+        "status": 404,
+        "note": "missing memory on empty store"
+      },
+      "ts": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "Memory \"0190c0e0-0000-7000-8000-000000000001\" was not found"
+        }
+      },
+      "rust": {
+        "status": 404,
+        "body": {
+          "error": "not_found",
+          "message": "Memory \"0190c0e0-0000-7000-8000-000000000001\" was not found"
+        }
+      }
+    },
+    {
+      "id": "r30",
+      "surface": "token",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories",
+      "expect": {
+        "status": 401,
+        "note": "token surface, no credentials"
+      },
+      "ts": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "message": "Authentication is required"
+        }
+      },
+      "rust": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "message": "Authentication is required"
+        }
+      }
+    },
+    {
+      "id": "r31",
+      "surface": "token",
+      "seedSet": "primary",
+      "method": "GET",
+      "path": "/api/memories",
+      "authorization": "Bearer atlas-parity-token",
+      "expect": {
+        "status": 200
+      },
+      "ts": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000002",
+            "type": "decision",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f002"
+            ],
+            "title": "Token comparison is timing-safe",
+            "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+            "summary": "Bearer tokens compare timing-safely after a length gate.",
+            "tags": [
+              "api",
+              "security"
+            ],
+            "importance": "high",
+            "confidence": 1,
+            "status": "active",
+            "origin": "human",
+            "corpus": "canonical",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000c",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "https://example.com/docs/timing",
+                "excerpt": "timing-safe compare",
+                "note": "documentation excerpt"
+              },
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000011",
+                "kind": "raw_record",
+                "role": "supporting",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-04T11:00:00.000Z",
+            "updatedAt": "2026-10-04T11:30:00.000Z",
+            "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      },
+      "rust": {
+        "status": 200,
+        "body": [
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000001",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f001"
+            ],
+            "title": "Forward-only additive migrations",
+            "content": "Schema evolution adds tables and columns with backfilled defaults; destructive cleanup is planned separately with a documented rollback.",
+            "summary": "Additive changes only; destructive cleanup is separate.",
+            "tags": [
+              "database",
+              "migrations"
+            ],
+            "importance": "medium",
+            "confidence": 0.9,
+            "status": "active",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000b",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/3-7"
+              }
+            ],
+            "createdAt": "2026-10-03T10:00:00.000Z",
+            "updatedAt": "2026-10-03T10:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000004",
+            "type": "lesson",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440001",
+            "featureIds": [],
+            "title": "Superseded migration lesson",
+            "content": "An older migration lesson replaced by a newer canonical decision.",
+            "summary": "Older lesson kept for history.",
+            "tags": [
+              "migrations"
+            ],
+            "importance": "low",
+            "confidence": 0.8,
+            "status": "superseded",
+            "origin": "ai_extraction",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000e",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "opencode://session/ses_demo123/task/8-12"
+              }
+            ],
+            "createdAt": "2026-10-03T12:00:00.000Z",
+            "updatedAt": "2026-10-03T12:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000006",
+            "type": "requirement",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [],
+            "title": "Tag normalization is exact-match",
+            "content": "Tag filters match the exact normalized tag name; plural and singular forms are distinct tags.",
+            "summary": "Tag filters match exact normalized names.",
+            "tags": [
+              "migration"
+            ],
+            "importance": "medium",
+            "confidence": 0.85,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000010",
+                "kind": "human_entry",
+                "role": "primary",
+                "excerpt": "owner note"
+              }
+            ],
+            "createdAt": "2026-10-04T08:00:00.000Z",
+            "updatedAt": "2026-10-04T08:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000002",
+            "type": "decision",
+            "scope": "project",
+            "projectId": "660e8400-e29b-41d4-a716-446655440002",
+            "featureIds": [
+              "660e8400-e29b-41d4-a716-44665544f002"
+            ],
+            "title": "Token comparison is timing-safe",
+            "content": "Bearer tokens compare through a constant-time equality check after a length gate.",
+            "summary": "Bearer tokens compare timing-safely after a length gate.",
+            "tags": [
+              "api",
+              "security"
+            ],
+            "importance": "high",
+            "confidence": 1,
+            "status": "active",
+            "origin": "human",
+            "corpus": "canonical",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000c",
+                "kind": "external",
+                "role": "primary",
+                "externalRef": "https://example.com/docs/timing",
+                "excerpt": "timing-safe compare",
+                "note": "documentation excerpt"
+              },
+              {
+                "id": "0190c0e0-0000-7000-8000-000000000011",
+                "kind": "raw_record",
+                "role": "supporting",
+                "sessionId": "0190c0e0-0000-7000-8000-0000000000aa",
+                "recordId": "0190c0e0-0000-7000-8000-0000000000ab"
+              }
+            ],
+            "createdAt": "2026-10-04T11:00:00.000Z",
+            "updatedAt": "2026-10-04T11:30:00.000Z",
+            "knowledgeEffectiveAt": "2026-10-04T09:00:00.000Z"
+          },
+          {
+            "id": "0190c0e0-0000-7000-8000-000000000003",
+            "type": "technical_knowledge",
+            "scope": "global",
+            "projectId": null,
+            "featureIds": [],
+            "title": "Global knowledge carries no project",
+            "content": "Global-scope memories have a null projectId and are visible to every project context.",
+            "summary": "Global memories have a null projectId.",
+            "tags": [
+              "database"
+            ],
+            "importance": "medium",
+            "confidence": 0.75,
+            "status": "active",
+            "origin": "human",
+            "sources": [
+              {
+                "id": "0190c0e0-0000-7000-8000-00000000000d",
+                "kind": "human_entry",
+                "role": "supporting"
+              }
+            ],
+            "createdAt": "2026-10-05T10:00:00.000Z",
+            "updatedAt": "2026-10-05T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r32",
+      "surface": "token",
+      "seedSet": "empty",
+      "method": "GET",
+      "path": "/api/graph",
+      "expect": {
+        "status": 401
+      },
+      "ts": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "message": "Authentication is required"
+        }
+      },
+      "rust": {
+        "status": 401,
+        "body": {
+          "error": "unauthorized",
+          "message": "Authentication is required"
+        }
+      }
+    }
+  ]
+}

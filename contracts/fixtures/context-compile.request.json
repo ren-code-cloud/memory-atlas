@@ -1,0 +1,8 @@
+{
+  "query": "migrations policy for schema changes",
+  "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+  "limit": 5,
+  "budgetChars": 4000,
+  "maxMemories": 5,
+  "includeApplicability": false
+}

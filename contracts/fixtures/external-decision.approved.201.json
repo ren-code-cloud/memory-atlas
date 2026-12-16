@@ -1,0 +1,64 @@
+{
+  "decision": {
+    "id": "0190c0e0-0000-7000-8000-000000000301",
+    "candidateId": "6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2",
+    "externalRef": "opencode://session/ses_demo123/task/3-7",
+    "decision": "approved",
+    "actor": "human",
+    "note": "Confirms the running repo rule; applies outside the demo session too.",
+    "memoryId": "0190c0e0-0000-7000-8000-000000000001",
+    "proposalVersion": 1,
+    "proposal": {
+      "id": "0190c0e0-0000-7000-8000-000000000001",
+      "type": "lesson",
+      "scope": "project",
+      "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+      "featureIds": [],
+      "title": "Prefer forward-only additive migrations",
+      "content": "When evolving the Memory Atlas schema, submit only additive changes: new columns with backfilled defaults, new tables, and new indexes. Do not alter or drop existing columns or tables inside the same change; destructive cleanup is planned separately in a later change with rollback documented.",
+      "summary": "Schema changes add columns and tables without altering or dropping existing ones; destructive cleanup runs later with an explicit plan.",
+      "importance": "medium",
+      "confidence": 0.9,
+      "status": "active",
+      "origin": "ai_extraction",
+      "sources": [
+        {
+          "id": "0190c0e0-0000-7000-8000-00000000000b",
+          "kind": "external",
+          "role": "primary",
+          "externalRef": "opencode://session/ses_demo123/task/3-7"
+        }
+      ],
+      "tags": ["migrations", "database"],
+      "createdAt": "2026-10-20T10:00:00.000Z",
+      "updatedAt": "2026-10-20T10:00:00.000Z"
+    },
+    "createdAt": "2026-10-20T10:05:00.000Z",
+    "decidedAt": "2026-10-20T10:06:00.000Z"
+  },
+  "memory": {
+    "id": "0190c0e0-0000-7000-8000-000000000001",
+    "type": "lesson",
+    "scope": "project",
+    "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+    "featureIds": [],
+    "title": "Prefer forward-only additive migrations",
+    "content": "When evolving the Memory Atlas schema, submit only additive changes: new columns with backfilled defaults, new tables, and new indexes. Do not alter or drop existing columns or tables inside the same change; destructive cleanup is planned separately in a later change with rollback documented.",
+    "summary": "Schema changes add columns and tables without altering or dropping existing ones; destructive cleanup runs later with an explicit plan.",
+    "importance": "medium",
+    "confidence": 0.9,
+    "status": "active",
+    "origin": "ai_extraction",
+    "sources": [
+      {
+        "id": "0190c0e0-0000-7000-8000-00000000000b",
+        "kind": "external",
+        "role": "primary",
+        "externalRef": "opencode://session/ses_demo123/task/3-7"
+      }
+    ],
+    "tags": ["migrations", "database"],
+    "createdAt": "2026-10-20T10:00:00.000Z",
+    "updatedAt": "2026-10-20T10:00:00.000Z"
+  }
+}

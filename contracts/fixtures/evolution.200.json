@@ -1,0 +1,50 @@
+{
+  "status": "available",
+  "memoryId": "0190c0e0-0000-7000-8000-000000000101",
+  "origin": {
+    "memoryId": "0190c0e0-0000-7000-8000-000000000101",
+    "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+    "topicId": null,
+    "sourceRecordIds": ["0190c0e0-0000-7000-8000-000000000012"],
+    "occurredAt": "2026-10-20T09:02:00.000Z",
+    "resolution": "resolved",
+    "detail": "origin resolved from Memory provenance"
+  },
+  "events": [
+    {
+      "evolutionId": "evolution-7f4c0b2f6bd3a1c5223307483eec0e65",
+      "eventType": "introduced",
+      "status": "observed",
+      "signal": "governance",
+      "sourceMemoryId": "0190c0e0-0000-7000-8000-000000000101",
+      "originSessionId": "0190c0e0-0000-7000-8000-000000000002",
+      "originTopicId": null,
+      "targetMemoryId": null,
+      "targetSessionId": "0190c0e0-0000-7000-8000-000000000002",
+      "targetTopicId": null,
+      "observedAt": "2026-10-20T09:02:00.000Z",
+      "evidence": [
+        {
+          "kind": "source_record",
+          "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+          "sourceRecordIds": ["0190c0e0-0000-7000-8000-000000000012"],
+          "detail": "originating source record for Memory 0190c0e0-0000-7000-8000-000000000101"
+        }
+      ],
+      "explanation": "This Memory became canonical reusable knowledge through the human approval boundary."
+    }
+  ],
+  "rejected": [],
+  "analysis": {
+    "laterSessionsExamined": 0,
+    "candidatesAnalysed": 0,
+    "candidatesSkipped": 0,
+    "limit": 25
+  },
+  "meta": {
+    "provider": "deterministic-only",
+    "promptVersion": "deterministic-only",
+    "durationMs": 4
+  },
+  "markdown": "# Evolution: Adopt forward-only additive migrations\n\n## Origin\n\n"
+}

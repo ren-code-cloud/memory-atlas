@@ -1,0 +1,83 @@
+.panel { display: grid; gap: 0.6rem; }
+
+.statusRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.status { font-size: 0.78rem; font-weight: 600; }
+.available { color: #9fe6b4; }
+.partial { color: #ffd79a; }
+.coverage, .muted { font-size: 0.72rem; opacity: 0.7; }
+.muted { margin: 0; line-height: 1.45; }
+.conflictNote {
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid rgba(255, 179, 179, 0.35);
+  border-radius: 6px;
+  background: rgba(255, 120, 120, 0.08);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+/* Epistemic status is a first-class signal, matching the Phase 11/12 panels. */
+.badge {
+  display: inline-block;
+  padding: 0.02rem 0.34rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.observed { color: #9fe6b4; }
+.inferred { color: #ffd79a; }
+.unknown { color: #b9c4d6; }
+.conflict { color: #ffb3b3; }
+
+.origin h5 {
+  margin: 0 0 0.25rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+}
+.origin p { margin: 0; font-size: 0.76rem; line-height: 1.45; }
+.origin code { font-size: 0.7rem; }
+
+.disclosure summary { cursor: pointer; font-size: 0.78rem; opacity: 0.8; }
+.disclosure { border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 0.55rem; }
+.document { margin-top: 0.6rem; font-size: 0.78rem; line-height: 1.5; }
+
+/* Timeline ordered by real timestamps; unknown chronology is rendered last
+   by the server and never given an invented position. */
+.timeline { margin: 0.6rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+.event {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  background: rgba(0, 0, 0, 0.16);
+}
+.eventHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
+.eventType { font-size: 0.78rem; }
+.signal { font-size: 0.66rem; opacity: 0.65; cursor: help; }
+.when { margin-left: auto; font-size: 0.68rem; opacity: 0.7; }
+.explanation { margin: 0.35rem 0 0; font-size: 0.76rem; line-height: 1.45; }
+
+.refs { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; margin: 0.4rem 0 0; font-size: 0.68rem; }
+.refs div { display: flex; gap: 0.25rem; }
+.refs dt { text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.6; }
+.refs dd { margin: 0; }
+
+.evidence { margin-top: 0.4rem; }
+.evidence summary { cursor: pointer; font-size: 0.7rem; opacity: 0.7; }
+.evidence ul { margin: 0.35rem 0 0; padding-left: 1rem; display: grid; gap: 0.3rem; font-size: 0.72rem; line-height: 1.45; }
+.evidence code { font-size: 0.66rem; }
+.evidenceDetail { opacity: 0.75; }
+
+.rejectedList { margin: 0.4rem 0 0; padding-left: 1rem; display: grid; gap: 0.25rem; font-size: 0.72rem; line-height: 1.45; }
+
+.governance {
+  margin: 0;
+  padding-top: 0.55rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.68rem;
+  opacity: 0.65;
+  line-height: 1.45;
+}

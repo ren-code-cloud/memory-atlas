@@ -1,0 +1,32 @@
+{
+  "memories": [
+    {
+      "id": "0190c0e0-0000-7000-8000-000000000101",
+      "type": "decision",
+      "scope": "project",
+      "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+      "featureIds": ["0190c0e0-0000-7000-8000-00000000000f"],
+      "title": "Adopt forward-only additive migrations",
+      "content": "All schema changes ship as additive steps: new columns with backfilled defaults, new tables, new indexes. Destructive cleanup is planned separately in a later change with a documented rollback.",
+      "summary": "Schema changes are additive only; destructive cleanup is a separate planned change.",
+      "importance": "high",
+      "confidence": 0.9,
+      "status": "active",
+      "origin": "human",
+      "sources": [
+        {
+          "id": "0190c0e0-0000-7000-8000-000000000151",
+          "kind": "raw_record",
+          "role": "primary",
+          "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+          "recordId": "0190c0e0-0000-7000-8000-000000000012",
+          "excerpt": "Proposal: forward-only additive migrations."
+        }
+      ],
+      "tags": ["migrations", "database"],
+      "createdAt": "2026-10-20T09:30:00.000Z",
+      "updatedAt": "2026-10-20T09:30:00.000Z"
+    }
+  ],
+  "relationships": []
+}

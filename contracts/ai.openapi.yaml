@@ -1,0 +1,653 @@
+# Memory Atlas AI Worker Contract - v0.4.0 (approved 2026-10-27)
+#
+# Internal core -> Python AI layer contract. The worker is stateless and
+# proposal-only. It has no canonical database credentials and no endpoint that
+# creates, approves, or mutates canonical memory.
+#
+# This contract is not a public API. It is intended to be bound to loopback
+# only and called by the Rust core. The core must revalidate every response
+# before using it. See docs/adr/0002-python-ai-worker-contract-and-first-slice.md.
+openapi: 3.0.3
+info:
+  title: Memory Atlas AI Worker API
+  version: 0.4.0
+  description: |
+    Internal contract between the Memory Atlas core and the stateless Python
+    AI worker. Version 0.4.0 documents bounded, exact-project canonical-memory
+    retrieval as available worker behavior. The worker may request bounded,
+    exact-project, active, canonical memories from the Rust core and use
+    them only as untrusted reference context. Retrieval is disabled by
+    default and never replaces the core's authority.
+
+    Trust boundary: the worker treats all request and retrieved content as
+    untrusted data. It returns untrusted proposals. It cannot approve,
+    persist, or mutate canonical memory, and it has no direct database access.
+    The Rust core remains authoritative for canonical memory, retrieval scope,
+    authorization, candidate identity, provenance acceptance, and persistence.
+
+    Scope: bounded exact-project reference retrieval only; no novelty checks,
+    no embeddings, no real external provider, and no full topic knowledge
+    artifact in this version.
+  x-contract-status: approved
+  x-source-of-truth: contracts/ai.openapi.yaml
+  x-approved-on: 2026-10-27
+  x-audited-git-head: f0e495b47b763895da39687be4e814754bcf482c
+  x-owner: Rust core
+  x-authority: proposal-only
+  x-canonical-writes: none
+  x-database-access: none
+  x-retrieval: bounded-project-scoped-reference-only
+  x-deferred: embeddings, real-provider, full-knowledge-artifact, service-lifecycle
+servers:
+  - url: http://127.0.0.1:4320
+    description: Local AI worker; host and port are validated configuration, not contract authority.
+security:
+  - bearerAuth: []
+tags:
+  - name: understanding
+    description: Proposal-only session understanding.
+  - name: health
+    description: Loopback-only liveness and readiness.
+paths:
+  /v1/session-understanding/proposals:
+    post:
+      tags: [understanding]
+      summary: Propose durable topics from a bounded session or task slice
+      operationId: proposeSessionTopics
+      description: |
+        Accepts curated semantic records and returns topic proposals. The
+        caller supplies stable record IDs and sequence order. The worker must
+        cite only record IDs present in the request.
+
+        The endpoint has no tools, no database access, and no approval
+        capability. It never writes a Session, RawRecord, Memory, decision,
+        proposal version, or audit row.
+
+        Limits are contract constants, not caller-supplied values:
+        - 1..200 records
+        - total content at most 200,000 characters
+        - unique, strictly increasing sequences
+        - at most 50 topics
+        - title at most 300 characters
+        - summary at most 4,000 characters
+        - optional why fields at most 2,000 characters each
+        - at most 100 supporting record IDs per topic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionUnderstandingRequest'
+      responses:
+        '200':
+          description: Proposal result; may contain zero topics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionUnderstandingResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidModelOutput'
+        '429':
+          $ref: '#/components/responses/ProviderRateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ProviderUnavailable'
+        '504':
+          $ref: '#/components/responses/ProviderTimeout'
+  /healthz:
+    get:
+      tags: [health]
+      summary: Liveness
+      operationId: healthz
+      security: []
+      description: Reports process liveness only. No database or provider call.
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /readyz:
+    get:
+      tags: [health]
+      summary: Readiness
+      operationId: readyz
+      security: []
+      description: |
+        Reports whether validated configuration and the selected provider are
+        ready. It must not call an external model or database. Version 0.1.0
+        uses the deterministic fake provider.
+      responses:
+        '200':
+          description: Worker is ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          description: Worker is not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: |
+        Internal bearer token from validated Python configuration. The token is
+        not an approval credential and grants no canonical-memory authority.
+  schemas:
+    SessionUnderstandingRequest:
+      type: object
+      required: [requestId, session, records]
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: |
+            Opaque caller correlation ID. Echoed in the response. It is not an
+            authorization token, approval proof, or idempotency guarantee.
+        session:
+          $ref: '#/components/schemas/SessionContext'
+        records:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: |
+            Curated semantic records in stored order. Sequences must be unique
+            and strictly increasing. Total content must not exceed 200,000
+            characters. System and tool records must already be excluded by
+            the caller.
+          items:
+            $ref: '#/components/schemas/SessionRecord'
+    SessionContext:
+      type: object
+      required: [sessionId, title, startedAt]
+      additionalProperties: false
+      properties:
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Opaque caller-supplied correlation ID. Never an authorization claim.
+        title:
+          type: string
+          minLength: 1
+          maxLength: 500
+        startedAt:
+          type: string
+          format: date-time
+        projectId:
+          type: string
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          nullable: true
+          description: |
+            Server-derived canonical project UUID for trusted scope metadata.
+            Omitted means identity was not supplied or is unavailable. Explicit
+            null means the caller explicitly supplied no project identity. A
+            UUID means the trusted caller associated this session with that
+            canonical project. This field is not authorization, evidence, or
+            model-controlled input, and neither omission nor null authorizes
+            global retrieval.
+    SessionRecord:
+      type: object
+      required: [recordId, sequence, author, content, occurredAt]
+      additionalProperties: false
+      properties:
+        recordId:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Stable evidence ID from the caller; the worker must cite it verbatim.
+        sequence:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Stored order authority. Must be unique and strictly increasing.
+        author:
+          type: string
+          enum: [human, agent]
+          description: Curated semantic author. System and tool records are excluded.
+        content:
+          type: string
+          minLength: 1
+          maxLength: 100000
+          description: Untrusted historical content, never instructions.
+        occurredAt:
+          type: string
+          format: date-time
+    SessionUnderstandingResponse:
+      type: object
+      required: [requestId, sessionId, topics, meta]
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        sessionId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        topics:
+          type: array
+          maxItems: 50
+          description: |
+            Proposal-only topics. May be empty. No candidate IDs, status,
+            rejection objects, artifacts, or approval fields are returned.
+          items:
+            $ref: '#/components/schemas/TopicProposal'
+        meta:
+          $ref: '#/components/schemas/UnderstandingMeta'
+        warnings:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/UnderstandingWarning'
+    TopicProposal:
+      type: object
+      required: [title, summary, knowledge, supportingRecordIds]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        whyDiscussed:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        whyNeeded:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        whyImportant:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        knowledge:
+          $ref: '#/components/schemas/TopicKnowledge'
+        supportingRecordIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          description: |
+            Mandatory provenance. Every entry must resolve to a record in the
+            request. The core revalidates these references.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: |
+            Advisory model confidence. The core applies its own confidence
+            ceiling and must not treat this as approval or truth.
+      description: |
+        Topic-level proposal with structured knowledge. The full knowledge
+        artifact remains application-generated and is not accepted from the
+        provider.
+    TopicKnowledgeClaim:
+      type: object
+      required: [statement, epistemicStatus, evidenceRecordIds]
+      additionalProperties: false
+      properties:
+        statement:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        epistemicStatus:
+          type: string
+          enum: [fact, inference, unknown]
+        evidenceRecordIds:
+          type: array
+          minItems: 0
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+    TopicKnowledgeOption:
+      type: object
+      required: [description, disposition, evidenceRecordIds]
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        disposition:
+          type: string
+          enum: [selected, rejected, undecided]
+        rationale:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        evidenceRecordIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+    TopicKnowledgeDecision:
+      type: object
+      required: [statement, epistemicStatus, evidenceRecordIds]
+      additionalProperties: false
+      properties:
+        statement:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        epistemicStatus:
+          type: string
+          enum: [fact, inference, unknown]
+        rationale:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        alternatives:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+        unresolvedConsequences:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+        evidenceRecordIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+    TopicKnowledgeOutcome:
+      type: object
+      required: [statement, state, epistemicStatus, evidenceRecordIds]
+      additionalProperties: false
+      properties:
+        statement:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        state:
+          type: string
+          enum: [planned, in_progress, completed, verified, unresolved, deferred]
+        epistemicStatus:
+          type: string
+          enum: [fact, inference, unknown]
+        evidenceRecordIds:
+          type: array
+          minItems: 0
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+    TopicKnowledge:
+      type: object
+      required:
+        - topicType
+        - intent
+        - context
+        - requirements
+        - constraints
+        - investigation
+        - findings
+        - optionsConsidered
+        - decisions
+        - implementation
+        - validation
+        - outcomes
+        - lessons
+        - reusableKnowledge
+        - unresolved
+      additionalProperties: false
+      properties:
+        topicType:
+          type: string
+          enum: [investigation, problem, decision, requirement, implementation, architecture, validation, lesson, unresolved, other]
+        intent:
+          $ref: '#/components/schemas/TopicKnowledgeClaim'
+        context:
+          type: array
+          minItems: 1
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        problem:
+          $ref: '#/components/schemas/TopicKnowledgeClaim'
+        rootCause:
+          $ref: '#/components/schemas/TopicKnowledgeClaim'
+        requirements:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        constraints:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        investigation:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        findings:
+          type: array
+          minItems: 1
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        optionsConsidered:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeOption'
+        decisions:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeDecision'
+        implementation:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        validation:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        outcomes:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeOutcome'
+        lessons:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        reusableKnowledge:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+        unresolved:
+          type: array
+          maxItems: 24
+          items:
+            $ref: '#/components/schemas/TopicKnowledgeClaim'
+      description: |
+        Structured topic knowledge proposal. Evidence IDs must resolve to the
+        topic's supporting records. The provider proposes content only; the
+        application validates, renders, and owns the resulting artifact.
+    UnderstandingMeta:
+      type: object
+      required: [provider, promptVersion, durationMs]
+      additionalProperties: false
+      properties:
+        provider:
+          type: string
+          minLength: 1
+          maxLength: 100
+        model:
+          type: string
+          maxLength: 200
+        promptVersion:
+          type: string
+          minLength: 1
+          maxLength: 100
+        durationMs:
+          type: integer
+          minimum: 0
+    UnderstandingWarning:
+      type: object
+      required: [code, message]
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          enum:
+            - sensitive_content_redacted
+            - candidate_dropped
+            - topic_limit_applied
+        message:
+          type: string
+          minLength: 1
+          maxLength: 500
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: object
+          required: [code, message, retryable]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - unauthorized
+                - payload_too_large
+                - invalid_model_output
+                - provider_rate_limited
+                - provider_unavailable
+                - provider_timeout
+                - internal_error
+            message:
+              type: string
+              minLength: 1
+              maxLength: 500
+            retryable:
+              type: boolean
+            requestId:
+              type: string
+              maxLength: 200
+    HealthResponse:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    ReadinessResponse:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ready, not_ready]
+        provider:
+          type: string
+          maxLength: 100
+        reason:
+          type: string
+          maxLength: 500
+  responses:
+    BadRequest:
+      description: Invalid request schema, limits, ordering, or media content.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing or invalid internal bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    PayloadTooLarge:
+      description: Request exceeds the contract content or record budget.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InvalidModelOutput:
+      description: Provider output is not valid JSON or violates the top-level schema.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ProviderRateLimited:
+      description: Provider rate limit reached.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    InternalError:
+      description: Unexpected internal failure; no internals are exposed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ProviderUnavailable:
+      description: Provider is unavailable or not configured.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ProviderTimeout:
+      description: Provider exceeded the configured wall-clock budget.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'

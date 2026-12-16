@@ -1,0 +1,120 @@
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+}
+
+.title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--color-ink-secondary);
+}
+
+.count {
+  font-size: var(--text-xs);
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 264px;
+  overflow-y: auto;
+  padding-right: var(--space-1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+  outline-offset: 4px;
+}
+
+.list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.list::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 999px;
+}
+
+.skeletonItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px;
+}
+
+.skeletonDate {
+  width: 34px;
+  height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    oklch(0.24 0.02 265) 25%,
+    oklch(0.29 0.022 265) 50%,
+    oklch(0.24 0.02 265) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.skeletonLine {
+  flex: 1;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    oklch(0.24 0.02 265) 25%,
+    oklch(0.29 0.022 265) 50%,
+    oklch(0.24 0.02 265) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeletonDate,
+  .skeletonLine {
+    animation: none;
+  }
+}
+
+/* Horizontal strip layout (compact viewports) */
+.horizontal {
+  border-top: 1px solid var(--color-line);
+  padding-top: var(--space-3);
+}
+
+.horizontal .list {
+  flex-direction: row;
+  max-height: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: var(--space-2);
+  padding-bottom: var(--space-1);
+}
+
+.horizontal .list > li {
+  flex-shrink: 0;
+  width: 220px;
+}

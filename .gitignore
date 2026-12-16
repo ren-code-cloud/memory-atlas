@@ -1,0 +1,25 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+*.log
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+
+# Database backups
+backups/
+
+# TypeScript build artifacts
+*.tsbuildinfo
+.tmp-domain-check
+docs/
+.kilo/
+.memory-atlas-plugin/
+backups/
+AGENTS.md
+.memory-opencode/
+.memory-grok/

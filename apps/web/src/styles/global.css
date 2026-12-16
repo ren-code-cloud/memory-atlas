@@ -1,0 +1,131 @@
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--color-ink);
+  background-color: var(--color-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition: background-color var(--duration-slow) var(--ease-out-quart);
+}
+
+/* Smooth theme transitions on the shared surface vocabulary. Surfaces opt in
+   individually where a hard cut would feel janky; tokens stay the mechanism. */
+.atmosphere,
+.atmosphere header,
+.atmosphere aside,
+.atmosphere section {
+  transition:
+    background-color var(--duration-slow) var(--ease-out-quart),
+    border-color var(--duration-slow) var(--ease-out-quart),
+    color var(--duration-slow) var(--ease-out-quart);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-tight);
+  text-wrap: balance;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input {
+  font: inherit;
+  color: inherit;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Subtle atmospheric depth behind the whole app — faint nebula glows so the
+   surface never reads as flat. Colors adapt per theme via tokens. */
+.atmosphere::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background:
+    radial-gradient(58% 44% at 50% 38%, var(--atmo-glow-a), transparent 70%),
+    radial-gradient(42% 34% at 78% 82%, var(--atmo-glow-b), transparent 72%);
+  pointer-events: none;
+  transition: background var(--duration-slow) var(--ease-out-quart);
+}
+
+.atmosphere::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(var(--atmo-dot) 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: radial-gradient(72% 62% at 50% 42%, black 30%, transparent 100%);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

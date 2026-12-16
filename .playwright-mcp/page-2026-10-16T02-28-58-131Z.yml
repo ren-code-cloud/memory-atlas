@@ -1,0 +1,35 @@
+- generic [ref=f2e3]:
+  - banner [ref=f2e4]:
+    - generic [ref=f2e5]:
+      - generic [ref=f2e12]: Memory Atlas
+      - generic [ref=f2e13]: Prototype
+    - navigation "Explorer views" [ref=f2e14]:
+      - button "Explore" [ref=f2e15] [cursor=pointer]
+      - button "Timeline" [ref=f2e16] [cursor=pointer]
+      - button "Connections" [pressed] [ref=f2e17] [cursor=pointer]
+      - button "Archive" [ref=f2e18] [cursor=pointer]
+    - generic [ref=f2e19]:
+      - button "Search memory Ctrl K" [ref=f2e20] [cursor=pointer]:
+        - generic [ref=f2e21]: Search memory
+        - generic [ref=f2e22]: Ctrl K
+      - button "Switch to light theme" [ref=f2e23] [cursor=pointer]
+      - img "Signed in as local user" [ref=f2e30]: DA
+  - main [ref=f2e31]:
+    - generic [ref=f2e33]: Indexing memories…
+    - generic [ref=f2e38]:
+      - combobox "Search your memories" [ref=f2e39]
+      - generic [aria-hidden]: Ctrl K
+    - toolbar "Atlas view controls" [ref=f2e41]:
+      - button "Reset view" [ref=f2e42] [cursor=pointer]
+      - button "Fit brain" [ref=f2e46] [cursor=pointer]
+      - button "Focus selection" [disabled] [ref=f2e52]
+    - region "Recent activity" [ref=f2e57]:
+      - generic [ref=f2e58]:
+        - heading "Recent" [level=2] [ref=f2e59]
+        - generic [ref=f2e60]: 0 memories
+      - list [ref=f2e61]:
+        - listitem [ref=f2e62]
+        - listitem [ref=f2e65]
+        - listitem [ref=f2e68]
+        - listitem [ref=f2e71]
+    - paragraph [ref=f2e75]: Indexing memories…

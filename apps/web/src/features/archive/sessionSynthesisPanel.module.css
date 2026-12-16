@@ -1,0 +1,74 @@
+.panel {
+  display: grid;
+  gap: 0.75rem;
+  border: 1px solid rgba(140, 170, 255, 0.28);
+  border-radius: 10px;
+  padding: 0.9rem 1rem;
+  background: rgba(120, 150, 255, 0.06);
+}
+
+.statusRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.status {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: #a9cdff;
+}
+.available { color: #7fe3a8; }
+.partial { color: #ffd76a; }
+.failed { color: #ff9c9c; }
+
+.coverage, .muted, .partialNote {
+  font-size: 0.74rem;
+  opacity: 0.68;
+}
+.partialNote { margin: 0; color: #ffd76a; }
+.retryHint { border: 0; background: none; color: inherit; font-size: 0.72rem; opacity: 0.6; }
+
+.summary {
+  max-height: 28rem;
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  padding: 0.65rem 0.75rem;
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.details summary, .provenance summary { cursor: pointer; font-size: 0.78rem; opacity: 0.8; }
+.detailGrid { display: grid; gap: 0.8rem; margin-top: 0.7rem; }
+.detailGrid h4 { margin: 0 0 0.25rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.7; }
+.detailGrid p { margin: 0; font-size: 0.8rem; line-height: 1.45; }
+.list { margin: 0; padding-left: 1.05rem; display: grid; gap: 0.3rem; font-size: 0.78rem; line-height: 1.45; }
+.list a { color: #a9cdff; text-decoration: underline; text-underline-offset: 2px; }
+.list em { opacity: 0.65; font-size: 0.72rem; }
+
+/* Epistemic status is a first-class signal, not a footnote: a reviewer must be
+   able to see at a glance whether a conclusion is observed, inferred, or open. */
+.epistemic {
+  display: inline-block;
+  margin: 0 0.15rem;
+  padding: 0.02rem 0.34rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.66rem;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.9;
+}
+.fact { color: #9fe6b4; }
+.inference { color: #ffd79a; }
+.unknown { color: #ffb3b3; }
+
+.provenance { border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 0.65rem; }
+.provenanceGrid { display: flex; flex-wrap: wrap; gap: 0.45rem 0.9rem; margin: 0.6rem 0 0; font-size: 0.7rem; }
+.provenanceGrid div { display: flex; gap: 0.25rem; }
+.provenanceGrid dt { text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.6; }
+.provenanceGrid dd { margin: 0; }
+.provenanceGrid code { font-size: 0.68rem; }

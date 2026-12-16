@@ -1,0 +1,11 @@
+# POC runtime data never belongs in the repo (default POC_DATA_DIR is under $HOME).
+data/
+lancedb/
+backup/
+md/
+live_vectors.json
+corpus_texts.json
+results.json
+probe_vector.json
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,128 @@
+/* ==========================================================================
+   Memory Atlas — semantic theme tokens.
+   Two first-class themes: dark (deep blue-black, layered elevation) and
+   light (soft cool neutral). Both describe the SAME product; components
+   only ever consume tokens, never raw theme colors.
+   ========================================================================== */
+
+:root,
+:root[data-theme='dark'] {
+  /* Surfaces — layered elevation, deliberately NOT pure black */
+  --color-bg: oklch(0.185 0.02 265);
+  --color-bg-deep: oklch(0.155 0.02 265);
+  --color-canvas: oklch(0.21 0.022 265);
+  --color-surface: oklch(0.235 0.022 265);
+  --color-surface-raised: oklch(0.26 0.024 265);
+  --color-surface-glass: oklch(0.235 0.024 265 / 0.72);
+  --color-surface-panel: oklch(0.235 0.024 265 / 0.94);
+  --color-hover: oklch(0.33 0.026 265 / 0.6);
+
+  /* Ink */
+  --color-ink: oklch(0.95 0.005 95);
+  --color-ink-hover: oklch(0.85 0.006 95);
+  --color-ink-secondary: oklch(0.8 0.01 95);
+  --color-ink-muted: oklch(0.65 0.012 95);
+  --color-ink-faint: oklch(0.5 0.012 95);
+
+  /* Lines */
+  --color-line: oklch(0.37 0.02 265);
+  --color-line-strong: oklch(0.5 0.022 265);
+
+  /* Accent — reserved for activity, selection, focus (warm ember) */
+  --color-accent: oklch(0.72 0.16 42);
+  --color-accent-text: oklch(0.8 0.13 46);
+  --color-accent-soft: oklch(0.72 0.16 42 / 0.18);
+  --color-accent-border: oklch(0.55 0.11 42);
+
+  /* Elevation */
+  --shadow-panel: 0 16px 40px -18px oklch(0 0 0 / 0.6);
+  --shadow-pop: 0 24px 60px -20px oklch(0 0 0 / 0.7);
+
+  /* Atmosphere (page-level glows behind the canvas) */
+  --atmo-glow-a: oklch(0.26 0.04 265 / 0.9);
+  --atmo-glow-b: oklch(0.3 0.055 40 / 0.14);
+  --atmo-dot: oklch(0.75 0.02 95 / 0.07);
+
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  /* Surfaces — soft cool off-white with the same elevation logic */
+  --color-bg: oklch(0.955 0.006 250);
+  --color-bg-deep: oklch(0.93 0.008 250);
+  --color-canvas: oklch(0.91 0.012 250);
+  --color-surface: oklch(0.985 0.004 250);
+  --color-surface-raised: oklch(1 0 0);
+  --color-surface-glass: oklch(0.985 0.004 250 / 0.78);
+  --color-surface-panel: oklch(0.985 0.004 250 / 0.94);
+  --color-hover: oklch(0.88 0.014 250 / 0.8);
+
+  /* Ink */
+  --color-ink: oklch(0.24 0.02 265);
+  --color-ink-hover: oklch(0.34 0.024 265);
+  --color-ink-secondary: oklch(0.4 0.02 265);
+  --color-ink-muted: oklch(0.54 0.018 265);
+  --color-ink-faint: oklch(0.68 0.014 265);
+
+  /* Lines */
+  --color-line: oklch(0.86 0.012 250);
+  --color-line-strong: oklch(0.76 0.016 250);
+
+  /* Accent — the same ember, deepened for pale surfaces */
+  --color-accent: oklch(0.62 0.18 38);
+  --color-accent-text: oklch(0.52 0.16 38);
+  --color-accent-soft: oklch(0.62 0.18 38 / 0.12);
+  --color-accent-border: oklch(0.8 0.09 40);
+
+  /* Elevation */
+  --shadow-panel: 0 16px 40px -20px oklch(0.35 0.04 265 / 0.3);
+  --shadow-pop: 0 24px 60px -22px oklch(0.35 0.04 265 / 0.35);
+
+  /* Atmosphere (page-level glows behind the canvas) */
+  --atmo-glow-a: oklch(1 0 0 / 0.75);
+  --atmo-glow-b: oklch(0.8 0.05 40 / 0.25);
+  --atmo-dot: oklch(0.45 0.02 265 / 0.1);
+
+  color-scheme: light;
+}
+
+:root {
+  /* Typography */
+  --font-sans: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.78125rem;
+  --text-base: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.3125rem;
+  --text-xl: 1.75rem;
+  --leading-tight: 1.2;
+  --leading-normal: 1.55;
+  --tracking-tight: -0.015em;
+  --tracking-caps: 0.08em;
+
+  /* Spacing rhythm */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* Radii — restrained */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* Z-scale */
+  --z-canvas: 0;
+  --z-overlay-ui: 10;
+  --z-panel: 20;
+  --z-search-results: 30;
+
+  /* Motion */
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --duration-fast: 150ms;
+  --duration-medium: 240ms;
+  --duration-slow: 420ms;
+}

@@ -1,0 +1,2271 @@
+# Memory Atlas Core API Contract — v0.1.0 (frozen)
+#
+# Documents the CURRENT TypeScript/Express API exactly as it behaves today
+# (source: server/src/api/httpServer.ts + server/src/api/requestValidation.ts
+# at HEAD f0e495b47b763895da39687be4e814754bcf482c). This is the parity
+# baseline for the future Rust core; it is NOT an idealized future API.
+# Contract versions (this `info.version`) are independent of URL prefixes;
+# the server has no URL version prefix.
+#
+# Trust limitation (honest statement): `actor: "human"` on decision and
+# lifecycle endpoints is CALLER-SUPPLIED DATA, not proof of a trusted human
+# identity. The only authentication is an OPTIONAL shared bearer token on
+# /api/*; no verifier of who the caller is exists in either language.
+# Any future backend must treat this exactly as documented until the owner
+# decides D6D-01..16.
+openapi: 3.0.3
+info:
+  title: Memory Atlas Core API
+  version: 0.1.0
+  description: |
+    Frozen contract of the existing TypeScript backend. The contract version
+    is documented here because the runtime exposes no version. Routes are
+    grouped exactly as they exist today; per-route compatibility quirks are
+    stated in route descriptions and flagged with `x-quirk`.
+  x-audited-at: '2026-10-20'
+  x-audited-git-head: f0e495b47b763895da39687be4e814754bcf482c
+  x-freeze-status: provisionally-frozen
+externalDocs:
+  description: Route coverage report and freeze report
+  url: ./route-coverage.md
+servers:
+  - url: http://127.0.0.1:4310
+    description: Local API (API_HOST/API_PORT defaults; see server/src/api/runtimeConfig.ts)
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      summary: Liveness probe
+      security: []
+      operationId: getHealth
+      responses:
+        '200':
+          description: Service alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  service: { type: string, enum: [memory-atlas-api] }
+  /ready:
+    get:
+      tags: [health]
+      summary: Readiness probe (checks PostgreSQL directly)
+      security: []
+      operationId: getReady
+      x-quirk: Executes `SELECT 1` on the pool directly in the route layer (SQL outside the repository boundary).
+      responses:
+        '200':
+          description: Database reachable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceStatusReady' }
+        '503':
+          description: Database unreachable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceStatusNotReady' }
+
+  /api/projects:
+    post:
+      tags: [projects]
+      summary: Create a project (client-supplied identity)
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectInput' }
+      responses:
+        '201':
+          description: Re-read created project
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    get:
+      tags: [projects]
+      summary: List projects ordered by createdAt
+      operationId: listProjects
+      responses:
+        '200':
+          description: All projects
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Project' }
+  /api/projects/{projectId}:
+    get:
+      tags: [projects]
+      summary: Fetch one project
+      operationId: getProject
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Project
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/features:
+    post:
+      tags: [projects]
+      summary: Create a feature within a project
+      operationId: createFeature
+      x-quirk: Response echoes the parsed request object verbatim (no server re-read); projectId must exist (404 otherwise); duplicate id → 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeatureInput' }
+      responses:
+        '201':
+          description: The posted feature
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Feature' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/sessions:
+    post:
+      tags: [sessions]
+      summary: Ingest a session with raw records (client-supplied ids)
+      operationId: ingestSession
+      description: |
+        Session and records are supplied whole by the caller; the server never
+        generates ids. Max 10000 records. Duplicate session id → 409. Invalid
+        domain state accumulated violations → 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionIngestionInput' }
+      responses:
+        '201':
+          description: The accepted session and records
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionWithRecords' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainValidation' }
+    get:
+      tags: [sessions]
+      summary: List recent sessions with record counts
+      operationId: listSessions
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Decimal-string integer 1..200; default 50. Unknown query keys are rejected with 400.
+          schema: { type: string, pattern: '^[0-9]+$', default: '50' }
+      responses:
+        '200':
+          description: Recent sessions, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SessionSummaryListItem' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+  /api/sessions/{sessionId}:
+    get:
+      tags: [sessions]
+      summary: Fetch one archived session with its raw records
+      operationId: getSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Session aggregate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionWithRecords' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/sessions/{sessionId}/reconstruction:
+    get:
+      tags: [sessions]
+      summary: Deterministic conversation reconstruction of a session
+      operationId: reconstructSession
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Reconstructed entries sorted by sequence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconstructedConversation' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/sessions/{sessionId}/understanding:
+    post:
+      tags: [understanding]
+      summary: Record session understanding status (manual/archive path)
+      operationId: recordSessionUnderstanding
+      description: '`status: failed` requires a summary. Already understood/failed sessions are terminal and return 409.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UnderstandingRecordInput' }
+      responses:
+        '200':
+          description: Updated session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/sessions/{sessionId}/extract:
+    post:
+      tags: [understanding]
+      summary: Legacy AI extraction candidates (never persisted)
+      operationId: extractFromSession
+      description: |
+        Requires the session to be `understood` first (else 409). Returns
+        valid and rejected candidates; nothing is written.
+      responses:
+        '200':
+          description: Extraction outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExtractionOutcome' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '502': { $ref: '#/components/responses/LLMFailureUnavailable' }
+        '429': { $ref: '#/components/responses/LLMFailureRateLimit' }
+        '504': { $ref: '#/components/responses/LLMFailureTimeout' }
+  /api/sessions/{sessionId}/understand:
+    post:
+      tags: [understanding]
+      summary: Session understanding pipeline (transient topics)
+      operationId: understandSession
+      description: |
+        Runs the understanding/synthesis pipeline over the archived session and
+        returns transient TopicCandidates. Provider failures return HTTP 200
+        with `status: failed` / `status: empty` — they are NOT mapped to error
+        codes. A per-session in-flight run returns 409 (in-memory only).
+      x-quirk: Provider failures surface as status:'failed' with HTTP 200, including `meta.provider` 'unknown' when unset.
+      responses:
+        '200':
+          description: Understanding result (success, empty, or failed)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionUnderstandingResult' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/sessions/{sessionId}/understand-range:
+    post:
+      tags: [understanding]
+      summary: Understand one finalized record range (task slice)
+      operationId: understandSessionRange
+      description: |
+        Same pipeline over one record range. `seqFirst < seqLastExclusive` and
+        both 0..10000 (service also caps ranges outside finalized records with 400).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UnderstandRangeInput' }
+      responses:
+        '200':
+          description: Understanding result with `range` populated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionUnderstandingResult' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/session-understanding/preview:
+    post:
+      tags: [understanding]
+      summary: Analyze a transient OpenCode topic slice (no archive write)
+      operationId: understandTransient
+      description: |
+        Used by the native OpenCode plugin. No session id or record ids may be
+        supplied — the server invents short-lived evidence identities. 1..200
+        records, strictly increasing unique sequences. Zero-write guarantee.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransientUnderstandingInput' }
+      responses:
+        '200':
+          description: Understanding result (server-generated sessionId)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionUnderstandingResult' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+
+  /api/memories:
+    post:
+      tags: [memories]
+      summary: Direct human Memory creation
+      operationId: createMemoryDirect
+      description: |
+        Requires `origin: 'human'` and `status: 'active'`. AI results are not
+        allowed here. On success, embedding indexing runs best-effort and
+        silently on failure (the returned Memory is unaffected).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemoryCreateInput' }
+      responses:
+        '201':
+          description: Approved memory aggregate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memory' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/DomainValidation' }
+        '502': { $ref: '#/components/responses/EmbeddingFailureUnavailable' }
+        '429': { $ref: '#/components/responses/EmbeddingFailureRateLimit' }
+        '504': { $ref: '#/components/responses/EmbeddingFailureTimeout' }
+    get:
+      tags: [memories]
+      summary: List memories with filters
+      operationId: listMemories
+      description: |
+        Defaults: `corpus=canonical` when omitted. `projectId=null` (the
+        literal string) selects global memories. Unknown query keys → 400.
+      parameters:
+        - name: projectId
+          in: query
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { $ref: '#/components/schemas/MemoryScope' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/MemoryStatus' }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/MemoryType' }
+        - name: tag
+          in: query
+          schema: { type: string, maxLength: 200 }
+        - name: corpus
+          in: query
+          schema: { $ref: '#/components/schemas/CorpusFilter' }
+      responses:
+        '200':
+          description: Memory aggregates
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Memory' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+  /api/memories/{memoryId}:
+    get:
+      tags: [memories]
+      summary: Fetch one memory aggregate
+      operationId: getMemory
+      parameters:
+        - name: memoryId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Memory aggregate
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memory' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/memories/{memoryId}/evolution:
+    get:
+      tags: [knowledge-evolution]
+      summary: Read-only knowledge evolution analysis + markdown
+      operationId: getMemoryEvolution
+      x-quirk: A missing memory returns HTTP 502 ({error:'llm_unavailable'}) via the service layer, NOT 404. Corpus mismatch returns 200 with status:'unavailable'.
+      parameters:
+        - name: memoryId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - name: corpus
+          in: query
+          description: '`fixture` or `all` override; anything else is treated as `canonical`.'
+          schema: { type: string, enum: [fixture, all, canonical] }
+      responses:
+        '200':
+          description: Evolution result (markdown always present for an existing memory)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeEvolutionResult' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '502': { $ref: '#/components/responses/LLMFailureUnavailable' }
+  /api/memories/{memoryId}/embed:
+    post:
+      tags: [embeddings]
+      summary: On-demand embedding index for one memory
+      operationId: indexMemoryEmbedding
+      responses:
+        '200':
+          description: Index outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryIndexOutcome' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/EmbeddingFailureRateLimit' }
+        '500': { $ref: '#/components/responses/EmbeddingFailureMalformed' }
+        '502': { $ref: '#/components/responses/EmbeddingFailureUnavailable' }
+        '504': { $ref: '#/components/responses/EmbeddingFailureTimeout' }
+  /api/memories/{memoryId}/lifecycle:
+    post:
+      tags: [lifecycle]
+      summary: Apply a lifecycle transition (human-only)
+      operationId: applyMemoryLifecycle
+      description: |
+        Body `actor`, when supplied, must be 'human' (400 otherwise); missing
+        actor defaults to 'human'. Returns the updated memory aggregate.
+        Illegal transition → 422 illegal_transition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LifecycleInput' }
+      responses:
+        '200':
+          description: Updated memory
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memory' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/IllegalTransition' }
+  /api/memories/{memoryId}/relationships:
+    get:
+      tags: [relationships]
+      summary: List relationships attached to a memory
+      operationId: listMemoryRelationships
+      parameters:
+        - name: memoryId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Relationships
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MemoryRelationship' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/memories/{memoryId}/reuse-feedback:
+    post:
+      tags: [reuse-feedback]
+      summary: Record reuse feedback after delivery (derived data; never mutates memory)
+      operationId: submitReuseFeedback
+      x-quirk: Replaying the identical (memoryId, sessionId, outcome, reuseAction, actor) tuple is a 409 — not idempotent success.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReuseFeedbackInput' }
+      responses:
+        '201':
+          description: Persisted feedback record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReuseFeedbackRecord' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    get:
+      tags: [reuse-feedback]
+      summary: List reuse feedback for a memory (newest first)
+      operationId: listReuseFeedback
+      parameters:
+        - name: memoryId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Feedback records, created_at DESC, id ASC
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReuseFeedbackRecord' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+  /api/memories/search:
+    post:
+      tags: [search]
+      summary: Hybrid (lexical + semantic) search over memories
+      operationId: hybridSearchMemories
+      description: |
+        Defaults: limit 5, statuses ['active'], corpus 'canonical'. Provider
+        failures map to `embedding_<kind>` errors; the request query is echoed
+        back untrimmed in `query`, though scoring uses the trimmed form.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HybridSearchInput' }
+      responses:
+        '200':
+          description: Ranked results with metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HybridSearchOutcome' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/EmbeddingFailureRateLimit' }
+        '500': { $ref: '#/components/responses/EmbeddingFailureMalformed' }
+        '502': { $ref: '#/components/responses/EmbeddingFailureUnavailable' }
+        '504': { $ref: '#/components/responses/EmbeddingFailureTimeout' }
+
+  /api/context/compile:
+    post:
+      tags: [context]
+      summary: Compile a bounded agent context package (read-only)
+      operationId: compileContext
+      description: |
+        Hybrid-ranker source; applicability/enrichment/graph summaries are
+        conditional optional keys. `meta.usedChars` equals `rendered.length`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContextRequestInput' }
+      responses:
+        '200':
+          description: Compiled package
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContextPackage' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '429': { $ref: '#/components/responses/EmbeddingFailureRateLimit' }
+        '500': { $ref: '#/components/responses/EmbeddingFailureMalformed' }
+        '502': { $ref: '#/components/responses/EmbeddingFailureUnavailable' }
+        '504': { $ref: '#/components/responses/EmbeddingFailureTimeout' }
+
+  /api/sessions/{sessionId}/decisions:
+    post:
+      tags: [decisions]
+      summary: Record an archived-session decision (governance boundary)
+      operationId: decideInSession
+      description: |
+        APPROVAL: requires the full `proposal`; verifies active canonical
+        status, scope/session matching, raw-record provenance from this
+        session, optional artifact hash binding; approval is stored atomically
+        with the memory (`saveWithDecision`) and is idempotent when equivalent.
+        Rejection/deferred: no proposal or artifact may be carried.
+        `actor`, when supplied, must be 'human' — caller data, NOT trusted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionDecisionInput' }
+      responses:
+        '201':
+          description: Decision (and memory for approvals)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecisionResult' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainValidation' }
+    get:
+      tags: [decisions]
+      summary: List decisions recorded for an archived session
+      operationId: listSessionDecisions
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+      responses:
+        '200':
+          description: Decision records
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MemoryDecisionRecord' }
+        '400': { $ref: '#/components/responses/MalformedIdentifier' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/external-session-decisions:
+    post:
+      tags: [decisions]
+      summary: Decide a durable external (OpenCode) proposal
+      operationId: decideExternalSession
+      description: |
+        externalRef must match `opencode://session/<ses_id>/task/<n>-<n>`.
+        For a pending row, `proposalVersion` must match exactly or 409;
+        approvals verify the proposal equals the registered content. Replay of
+        a decided candidate with a different outcome → 409; same outcome → 201.
+        `actor: 'human'` is caller data, not trusted identity.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExternalDecisionInput' }
+      responses:
+        '201':
+          description: Decision (and memory for approvals)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecisionResult' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainValidation' }
+  /api/external-session-proposals:
+    post:
+      tags: [proposals]
+      summary: Register a durable pending external proposal
+      operationId: registerExternalProposal
+      description: |
+        candidateId must equal
+        `sha256(JSON.stringify({sourceIdentity: externalRef, title, summary,
+        content, scope, projectId}))` (64 hex chars) — the implemented
+        identity formula; see D6D-05/D6D-09 for open hash questions. One
+        pending proposal per OpenCode task (unique partial index on the
+        externalRef prefix). Re-registration of an identical pending proposal
+        (same content + binding) returns the existing row; otherwise 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExternalProposalInput' }
+      responses:
+        '201':
+          description: Registered proposal record (decision 'pending')
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryDecisionRecord' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/DomainValidation' }
+  /api/external-session-proposals/{opencodeSessionId}:
+    get:
+      tags: [proposals]
+      summary: List pending proposals for one OpenCode session
+      operationId: listPendingExternalProposals
+      description: Session id must match `ses_[A-Za-z0-9_-]+`; only rows with decision 'pending'.
+      parameters:
+        - name: opencodeSessionId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^ses_[A-Za-z0-9_-]+$' }
+      responses:
+        '200':
+          description: Pending proposal records
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MemoryDecisionRecord' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+  /api/external-session-proposals/{candidateId}/presented:
+    post:
+      tags: [proposals]
+      summary: Mark the exact proposal version as presented
+      operationId: markExternalProposalPresented
+      description: |
+        candidateId is the SHA-256 proposal identity (path) and the body
+        carries the exact externalRef + proposalVersion. Success is 204 with
+        no body. If the proposal is no longer pending at that version the
+        backend returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PresentedProposalInput' }
+      responses:
+        '204':
+          description: Presentation recorded
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/relationships:
+    post:
+      tags: [relationships]
+      summary: Create a relationship (supersedes uses the governed path)
+      operationId: createRelationship
+      description: |
+        For `type: 'supersedes'`, the lifecycle service enforces: predecessor
+        active, no reversal/duplicate, human origin (403 for AI/system), then
+        flips predecessor status inside a transaction. Other types store
+        directly. Response echoes the parsed request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelationshipInput' }
+      responses:
+        '201':
+          description: Posted relationship
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryRelationship' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/IllegalTransition' }
+
+  /api/graph:
+    get:
+      tags: [graph]
+      summary: Explorer graph (active canonical memories + filtered edges)
+      operationId: getGraph
+      description: |
+        No query parameters are accepted. Memory list defaults to
+        `corpus=canonical, status=active`; edges are returned only when BOTH
+        endpoints are in the visible memory set.
+      responses:
+        '200':
+          description: Memories and relationships
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [memories, relationships]
+                properties:
+                  memories:
+                    type: array
+                    items: { $ref: '#/components/schemas/Memory' }
+                  relationships:
+                    type: array
+                    items: { $ref: '#/components/schemas/MemoryRelationship' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+
+  /api/knowledge-graph/{memoryId}:
+    get:
+      tags: [graph]
+      summary: Bounded read-only knowledge-graph snapshot from one memory
+      operationId: getKnowledgeGraph
+      description: |
+        Project scope is taken from the stored memory, never caller input.
+        Query coercion: integers arrive as decimal strings (0..3, 1..200,
+        1..400, 1..200 bounds); booleans accept only 'true'/'false'.
+      x-quirk: 404 body is exactly {error:'not_found'} with NO message key (route-level).
+      parameters:
+        - name: memoryId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - name: depth
+          in: query
+          schema: { type: string, pattern: '^[0-9]+$', description: '0..3' }
+        - name: maxNodes
+          in: query
+          schema: { type: string, pattern: '^[0-9]+$', description: '1..200' }
+        - name: maxEdges
+          in: query
+          schema: { type: string, pattern: '^[0-9]+$', description: '1..400' }
+        - name: maxPaths
+          in: query
+          schema: { type: string, pattern: '^[0-9]+$', description: '1..200' }
+        - name: includeSessions
+          in: query
+          schema: { type: string, enum: ['true', 'false'] }
+        - name: corpus
+          in: query
+          schema: { $ref: '#/components/schemas/CorpusFilter' }
+      responses:
+        '200':
+          description: Snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeGraphSnapshot' }
+        '400': { $ref: '#/components/responses/ValidationFailure' }
+        '404':
+          description: Unknown memory — bare body without `message`
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [not_found] }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        OPTIONAL shared token (API_TOKEN). When configured, all /api/* routes
+        require `Authorization: Bearer <token>` (timing-safe compare);
+        /health and /ready are always exempt. This is client authentication,
+        NOT identity verification of a human decision maker.
+
+  parameters: {}
+
+  responses:
+    Unauthorized:
+      description: Authentication required (only when API_TOKEN is configured)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+          example: { error: unauthorized, message: Authentication is required }
+    Forbidden:
+      description: Operation not permitted
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/NotFoundEnvelope' }
+    ValidationFailure:
+      description: Validation failed (also used for unknown query keys and multiple query values)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    MalformedIdentifier:
+      description: Identifier malformed (requires a UUID)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: Conflicts with existing data or state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    DomainValidation:
+      description: Domain rule validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DomainValidationErrorBody' }
+    IllegalTransition:
+      description: Illegal lifecycle transition
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    MalformedJson:
+      description: Malformed JSON body
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    PayloadTooLarge:
+      description: Body over 2MB
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    UnsupportedMedia:
+      description: Unsupported encoding/charset
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    LLMFailureUnavailable:
+      description: LLM provider unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LLMErrorBody' }
+    LLMFailureRateLimit:
+      description: LLM provider rate limit
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LLMErrorBody' }
+    LLMFailureTimeout:
+      description: LLM provider timeout
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LLMErrorBody' }
+    EmbeddingFailureUnavailable:
+      description: Embedding provider unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/EmbeddingErrorBody' }
+    EmbeddingFailureRateLimit:
+      description: Embedding provider rate limit
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/EmbeddingErrorBody' }
+    EmbeddingFailureTimeout:
+      description: Embedding provider timeout
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/EmbeddingErrorBody' }
+    EmbeddingFailureMalformed:
+      description: Embedding failure (malformed / dimension mismatch)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/EmbeddingErrorBody' }
+    InternalError:
+      description: Unexpected failure (message 'Unexpected failure'; internals never leaked)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    # -------- primitives & shared --------
+    Uuid:
+      type: string
+      format: uuid
+      maxLength: 128
+      pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+    IsoTimestamp:
+      type: string
+      maxLength: 64
+      description: Any non-empty string of at most 64 chars parseable by `Date.parse` (permissive; not strictly RFC3339).
+      x-format-note: Validation uses Date.parse, so offsets and forms other than strict date-time are accepted.
+    Confidence:
+      type: number
+      minimum: 0
+      maximum: 1
+      description: Finite number in [0,1].
+    MemoryType:
+      type: string
+      enum: [decision, requirement, constraint, problem, root_cause, solution, lesson, technical_knowledge, unresolved_work]
+    MemoryStatus:
+      type: string
+      enum: [active, superseded, invalidated, archived]
+    MemoryScope:
+      type: string
+      enum: [project, global]
+    MemoryOrigin:
+      type: string
+      enum: [human, ai_extraction]
+      description: Data label; `human` on incoming requests is caller-asserted, not verified.
+    MemoryCorpus:
+      type: string
+      enum: [canonical, fixture]
+    CorpusFilter:
+      type: string
+      enum: [canonical, fixture, all]
+    ImportanceLevel:
+      type: string
+      enum: [critical, high, medium, low]
+    ProjectStatus:
+      type: string
+      enum: [active, completed, archived]
+    SessionKind:
+      type: string
+      enum: [chat, coding_agent, research, planning, manual_note]
+    UnderstandingStatus:
+      type: string
+      enum: [pending, understood, failed]
+    RecordAuthor:
+      type: string
+      enum: [human, agent, tool, system]
+    RawRecordKind:
+      type: string
+      enum: [message, tool_output, work_event, file_change, note]
+    RelationshipType:
+      type: string
+      enum: [part_of, related_to, depends_on, caused_by, solved_by, supersedes, contradicts, similar_to, references, continued_from]
+    RelationshipOrigin:
+      type: string
+      enum: [human, ai_suggested, system]
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: "Stable codes: unauthorized, forbidden, not_found, malformed_json, payload_too_large, unsupported_media_type, validation_failed, malformed_identifier, conflict, internal_error, illegal_transition."
+        message:
+          type: string
+          description: Human-readable; internal details never leaked.
+      additionalProperties: true
+      description: |
+        Some codes carry extra keys: `violations` (domain_validation_failed),
+        `provider` (llm_*/embedding_*). Duplicate-key conflicts from unknown
+        paths map to the GENERIC message 'The request conflicts with existing data'.
+    NotFoundEnvelope:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, enum: [not_found] }
+        message: { type: string }
+    DomainValidationErrorBody:
+      type: object
+      required: [error, violations, message]
+      properties:
+        error: { type: string, enum: [domain_validation_failed] }
+        message: { type: string }
+        violations:
+          type: array
+          description: Union of Violation (memory targets) and EntityViolation (session/record targets), as produced by the domain validators.
+          items:
+            oneOf:
+              - type: object
+                title: Violation
+                required: [memoryId, rule, detail]
+                properties:
+                  memoryId: { $ref: '#/components/schemas/Uuid' }
+                  rule: { type: string }
+                  detail: { type: string }
+              - type: object
+                title: EntityViolation
+                required: [entity, entityId, rule, detail]
+                properties:
+                  entity: { type: string, enum: [session, raw_record] }
+                  entityId: { type: string }
+                  rule: { type: string }
+                  detail: { type: string }
+    LLMErrorBody:
+      type: object
+      required: [error, provider, message]
+      properties:
+        error:
+          type: string
+          enum: [llm_timeout, llm_rate_limit, llm_unavailable, llm_malformed_response, llm_configuration]
+        provider:
+          nullable: true
+          type: string
+        message: { type: string }
+      description: HTTP 502 (default), 429 (rate_limit), or 504 (timeout).
+    EmbeddingErrorBody:
+      type: object
+      required: [error, provider, message]
+      properties:
+        error:
+          type: string
+          enum: [embedding_timeout, embedding_unavailable, embedding_rate_limit, embedding_malformed, embedding_dimension_mismatch]
+        provider:
+          nullable: true
+          type: string
+        message: { type: string }
+      description: HTTP 504 (timeout), 429 (rate_limit), 502 (unavailable), 500 (malformed / dimension_mismatch).
+
+    ServiceStatusReady:
+      type: object
+      required: [status, service]
+      properties:
+        status: { type: string, enum: [ready] }
+        service: { type: string, enum: [memory-atlas-api] }
+    ServiceStatusNotReady:
+      type: object
+      required: [status, service]
+      properties:
+        status: { type: string, enum: [not_ready] }
+        service: { type: string, enum: [memory-atlas-api] }
+
+    # -------- projects & features --------
+    Project:
+      type: object
+      required: [id, name, status, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        updatedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+    ProjectInput:
+      type: object
+      required: [id, name, status, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        updatedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+      x-quirk: ids and timestamps are CLIENT-SUPPLIED and stored verbatim.
+    Feature:
+      type: object
+      required: [id, projectId, name, status]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        projectId: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+    FeatureInput:
+      type: object
+      required: [id, projectId, name, status]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        projectId: { $ref: '#/components/schemas/Uuid' }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        status: { $ref: '#/components/schemas/ProjectStatus' }
+
+    # -------- sessions & records --------
+    Session:
+      type: object
+      required: [id, projectId, title, kind, startedAt, understandingStatus]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        title: { type: string, maxLength: 500 }
+        kind: { $ref: '#/components/schemas/SessionKind' }
+        startedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        endedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        understandingStatus: { $ref: '#/components/schemas/UnderstandingStatus' }
+        summary: { type: string, maxLength: 10000 }
+        originTool: { type: string, maxLength: 200 }
+      description: Keys endedAt/summary/originTool are omitted (not null) when unset.
+    SessionSummaryListItem:
+      type: object
+      required: [id, title, kind, originTool, understandingStatus, projectId, startedAt, endedAt, recordCount]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string }
+        kind: { $ref: '#/components/schemas/SessionKind' }
+        originTool:
+          nullable: true
+          type: string
+        understandingStatus: { $ref: '#/components/schemas/UnderstandingStatus' }
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        startedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        endedAt:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/IsoTimestamp' }]
+        recordCount: { type: integer, minimum: 0 }
+      description: Unlike `Session`, originTool and endedAt are explicit nulls here (not omitted keys).
+    RawRecord:
+      type: object
+      required: [id, sessionId, sequence, kind, author, content, occurredAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        sequence: { type: integer, minimum: 0, description: Strictly increasing within the session. }
+        kind: { $ref: '#/components/schemas/RawRecordKind' }
+        author: { $ref: '#/components/schemas/RecordAuthor' }
+        content: { type: string, maxLength: 100000 }
+        occurredAt: { $ref: '#/components/schemas/IsoTimestamp' }
+    SessionIngestionInput:
+      type: object
+      required: [session]
+      additionalProperties: false
+      properties:
+        session: { $ref: '#/components/schemas/Session' }
+        records:
+          type: array
+          maxItems: 10000
+          items: { $ref: '#/components/schemas/RawRecord' }
+      description: Omitted records is treated as an empty array.
+    SessionWithRecords:
+      type: object
+      required: [session, records]
+      properties:
+        session: { $ref: '#/components/schemas/Session' }
+        records:
+          type: array
+          items: { $ref: '#/components/schemas/RawRecord' }
+
+    ReconstructedConversation:
+      type: object
+      required: [sessionId, sessionTitle, startedAt, entries, counts, conversationAvailable]
+      properties:
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        sessionTitle: { type: string }
+        startedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        endedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        entries:
+          type: array
+          items:
+            type: object
+            required: [recordId, sequence, occurredAt, layer, speaker, content]
+            properties:
+              recordId: { $ref: '#/components/schemas/Uuid' }
+              sequence: { type: integer, minimum: 0 }
+              occurredAt: { $ref: '#/components/schemas/IsoTimestamp' }
+              layer: { type: string, enum: [conversation, technical, system-note] }
+              speaker: { type: string, enum: ['User', 'Agent', 'Tool', 'Atlas'] }
+              content: { type: string }
+        counts:
+          type: object
+          required: [conversation, technical, systemNotes]
+          properties:
+            conversation: { type: integer, minimum: 0 }
+            technical: { type: integer, minimum: 0 }
+            systemNotes: { type: integer, minimum: 0 }
+        conversationAvailable: { type: boolean }
+
+    UnderstandingRecordInput:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status: { type: string, enum: [understood, failed] }
+        summary: { type: string, maxLength: 10000 }
+      description: 'failed requires a summary (400 when missing).'
+
+    UnderstandRangeInput:
+      type: object
+      required: [seqFirst, seqLastExclusive]
+      additionalProperties: false
+      properties:
+        seqFirst: { type: integer, minimum: 0, maximum: 10000 }
+        seqLastExclusive: { type: integer, minimum: 0, maximum: 10000 }
+      description: seqFirst must be strictly less than seqLastExclusive.
+
+    TransientUnderstandingInput:
+      type: object
+      required: [session, records]
+      additionalProperties: false
+      properties:
+        session:
+          type: object
+          required: [title, startedAt]
+          additionalProperties: false
+          properties:
+            projectId:
+              nullable: true
+              allOf: [{ $ref: '#/components/schemas/Uuid' }]
+            title: { type: string, minLength: 1, maxLength: 500 }
+            startedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+            originTool: { type: string, maxLength: 200, default: opencode }
+        records:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [sequence, kind, author, content, occurredAt]
+            additionalProperties: false
+            properties:
+              sequence: { type: integer, minimum: 0, maximum: 10000 }
+              kind: { $ref: '#/components/schemas/RawRecordKind' }
+              author: { $ref: '#/components/schemas/RecordAuthor' }
+              content: { type: string, maxLength: 100000 }
+              occurredAt: { $ref: '#/components/schemas/IsoTimestamp' }
+      description: Sequences must be unique and strictly increasing. kind is forced to 'coding_agent' on the server — it is NOT accepted from the caller.
+
+    # -------- memories --------
+    MemorySource:
+      type: object
+      required: [id, kind, role]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        kind: { type: string, enum: [raw_record, human_entry, external] }
+        role: { type: string, enum: [primary, supporting] }
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        recordId: { $ref: '#/components/schemas/Uuid' }
+        externalRef: { type: string, maxLength: 100000 }
+        excerpt: { type: string, maxLength: 280 }
+        note: { type: string, maxLength: 500 }
+      description: raw_record requires sessionId + recordId; external requires externalRef. Optional keys are omitted when unset in stored aggregates.
+    Memory:
+      type: object
+      required: [id, type, scope, projectId, featureIds, title, content, summary, importance, confidence, status, origin, corpus, sources, tags, createdAt, updatedAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        type: { $ref: '#/components/schemas/MemoryType' }
+        scope: { $ref: '#/components/schemas/MemoryScope' }
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        featureIds:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string, maxLength: 500 }
+        content: { type: string, maxLength: 100000 }
+        summary: { type: string, maxLength: 10000 }
+        importance: { $ref: '#/components/schemas/ImportanceLevel' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        status: { $ref: '#/components/schemas/MemoryStatus' }
+        origin: { $ref: '#/components/schemas/MemoryOrigin' }
+        corpus: { $ref: '#/components/schemas/MemoryCorpus' }
+        sources:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/MemorySource' }
+        tags:
+          type: array
+          maxItems: 100
+          items: { type: string, maxLength: 200 }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        updatedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        knowledgeEffectiveAt:
+          type: string
+          description: Omitted from JSON when the stored value is null.
+    MemoryCreateInput:
+      type: object
+      required: [id, type, scope, projectId, featureIds, title, content, summary, importance, confidence, status, sources, tags, createdAt, updatedAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        type: { $ref: '#/components/schemas/MemoryType' }
+        scope: { $ref: '#/components/schemas/MemoryScope' }
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        featureIds:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string, minLength: 1, maxLength: 500 }
+        content: { type: string, minLength: 1, maxLength: 100000 }
+        summary: { type: string, minLength: 1, maxLength: 10000 }
+        importance: { $ref: '#/components/schemas/ImportanceLevel' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        status: { $ref: '#/components/schemas/MemoryStatus' }
+        origin:
+          $ref: '#/components/schemas/MemoryOrigin'
+        corpus: { $ref: '#/components/schemas/MemoryCorpus' }
+        sources:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/MemorySource' }
+        tags:
+          type: array
+          maxItems: 100
+          items: { type: string, maxLength: 200 }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        updatedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        knowledgeEffectiveAt: { $ref: '#/components/schemas/IsoTimestamp' }
+      description: |
+        Route rules: origin MUST be 'human' (omitted defaults to human; the
+        value 'ai_extraction' yields 403) and status MUST be 'active'.
+        corpus defaults to 'canonical' when omitted at storage time.
+
+    MemoryRelationship:
+      type: object
+      required: [id, type, sourceMemoryId, targetMemoryId, origin, confidence, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        type: { $ref: '#/components/schemas/RelationshipType' }
+        sourceMemoryId: { $ref: '#/components/schemas/Uuid' }
+        targetMemoryId: { $ref: '#/components/schemas/Uuid' }
+        origin: { $ref: '#/components/schemas/RelationshipOrigin' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        note: { type: string, maxLength: 500 }
+    RelationshipInput:
+      type: object
+      required: [id, type, sourceMemoryId, targetMemoryId, origin, confidence, createdAt]
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        type: { $ref: '#/components/schemas/RelationshipType' }
+        sourceMemoryId: { $ref: '#/components/schemas/Uuid' }
+        targetMemoryId: { $ref: '#/components/schemas/Uuid' }
+        origin: { $ref: '#/components/schemas/RelationshipOrigin' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        note: { type: string, maxLength: 500 }
+      description: Echoed verbatim on 201. For supersedes, origin must be 'human'.
+
+    LifecycleInput:
+      type: object
+      required: [to]
+      additionalProperties: false
+      properties:
+        to: { $ref: '#/components/schemas/MemoryStatus' }
+        actor: { type: string, enum: [human] }
+      description: Other actor values are rejected with 400. Missing actor defaults to 'human'.
+
+    # -------- understanding / extraction --------
+    ExtractionRunMeta:
+      type: object
+      required: [provider, promptVersion, durationMs]
+      properties:
+        provider: { type: string, minLength: 1 }
+        model: { type: string }
+        promptVersion: { type: string }
+        durationMs: { type: integer, minimum: 0 }
+        tokenUsage:
+          type: object
+          required: [input, output]
+          properties:
+            input: { type: integer, minimum: 0 }
+            output: { type: integer, minimum: 0 }
+    ExtractionOutcome:
+      type: object
+      required: [sessionId, meta, candidates]
+      properties:
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        meta: { $ref: '#/components/schemas/ExtractionRunMeta' }
+        candidates:
+          type: array
+          items: { $ref: '#/components/schemas/MemoryCandidate' }
+    MemoryCandidate:
+      type: object
+      required: [status, rejections]
+      properties:
+        proposal:
+          allOf: [{ $ref: '#/components/schemas/Memory' }]
+          description: null when rejected. Valid proposals carry origin='ai_extraction', status='active', raw-record sources, confidence ≤ 0.95.
+          nullable: true
+        status: { type: string, enum: [valid, rejected] }
+        rejections:
+          type: array
+          items:
+            type: object
+            required: [stage, rule, detail]
+            properties:
+              stage: { type: string, enum: [schema, domain, provenance] }
+              rule: { type: string }
+              detail: { type: string }
+
+    UnderstandingMeta:
+      type: object
+      required: [provider, promptVersion, durationMs]
+      properties:
+        provider: { type: string, description: "'unknown' on certain failures." }
+        model: { type: string }
+        promptVersion: { type: string }
+        durationMs: { type: integer, minimum: 0 }
+    UnderstandingFailure:
+      type: object
+      required: [kind, message, retryable]
+      properties:
+        kind: { type: string, enum: [timeout, unavailable, rate_limit, malformed_response, budget_exceeded] }
+        message: { type: string }
+        retryable: { type: boolean }
+    RejectionEntry:
+      type: object
+      required: [stage, rule, detail]
+      properties:
+        stage: { type: string, enum: [schema, provenance, budget] }
+        rule: { type: string }
+        detail: { type: string }
+    QualificationEvaluation:
+      type: object
+      required: [candidateId, decision, reusableKnowledge, evidence, relatedMemoryIds]
+      properties:
+        candidateId: { type: string }
+        decision: { type: string, enum: [new_memory_candidate, not_memory_worthy, possible_existing_knowledge] }
+        why: { type: string }
+        reusableKnowledge: { type: array, items: { type: string } }
+        evidence: { type: array, items: { type: string } }
+        relatedMemoryIds: { type: array, items: { type: string } }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+    RelationshipEvaluation:
+      type: object
+      required: [candidateId, relationships]
+      properties:
+        candidateId: { type: string }
+        why: { type: string }
+        relationships:
+          type: array
+          items:
+            type: object
+            required: [relatedMemoryId, relationship]
+            properties:
+              relatedMemoryId: { type: string }
+              relationship: { type: string, enum: [new, related, extends, duplicate, contradicts] }
+              why: { type: string }
+              evidence: { type: array, items: { type: string } }
+              confidence: { $ref: '#/components/schemas/Confidence' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+    TopicKnowledgeArtifact:
+      type: object
+      description: |
+        Structured topic projection generated from curated evidence. Observed
+        keys: topicType, intent, decisions[], coverage, knowledgeHash,
+        markdown, and related projection fields. Several inner fields are
+        deliberately opaque in this freeze — see route-coverage.md (unresolved).
+      x-freeze-note: Field-by-field schema pending during target-state review.
+    SessionKnowledgeArtifact:
+      type: object
+      description: Session-level synthesis artifact; inner projection deliberately opaque in this freeze (see route-coverage.md).
+      x-freeze-note: Field-by-field schema pending.
+    TopicCandidate:
+      type: object
+      required: [id, sessionId, title, summary, supportingRecordIds, sourceSequenceRange, firstSupportingRecordAt, lastSupportingRecordAt, status, rejections]
+      properties:
+        id: { type: string, description: Server-derived topic identity (64-hex). }
+        sessionId: { type: string, description: Always server-derived; for transient runs it is a synthetic id persisted nowhere. }
+        title: { type: string }
+        summary: { type: string }
+        whyDiscussed: { type: string }
+        whyNeeded: { type: string }
+        whyImportant: { type: string }
+        document: { type: string, description: App-generated Markdown projection of the candidate. }
+        artifact: { $ref: '#/components/schemas/TopicKnowledgeArtifact' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        supportingRecordIds: { type: array, items: { type: string } }
+        sourceSequenceRange:
+          type: object
+          required: [first, last]
+          properties:
+            first: { type: integer, minimum: 0 }
+            last: { type: integer, minimum: 0 }
+        firstSupportingRecordAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        lastSupportingRecordAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        status: { type: string, enum: [valid, rejected] }
+        rejections:
+          type: array
+          items: { $ref: '#/components/schemas/RejectionEntry' }
+        qualification: { $ref: '#/components/schemas/QualificationEvaluation' }
+        relationship: { $ref: '#/components/schemas/RelationshipEvaluation' }
+    SynthesisCoverage:
+      type: object
+      required: [topicCount, artifactCount, includedCount, missingCount, missingCandidateIds, omittedCount, omittedCandidateIds]
+      properties:
+        topicCount: { type: integer, minimum: 0 }
+        artifactCount: { type: integer, minimum: 0 }
+        includedCount: { type: integer, minimum: 0 }
+        missingCount: { type: integer, minimum: 0 }
+        missingCandidateIds: { type: array, items: { type: string } }
+        omittedCount: { type: integer, minimum: 0 }
+        omittedCandidateIds: { type: array, items: { type: string } }
+        reason: { type: string, enum: [no-topic-artifacts, input_budget_exceeded, provider_coverage_gap] }
+    SessionSynthesisResult:
+      type: object
+      required: [status, coverage, meta]
+      properties:
+        status: { type: string, enum: [available, partial, unavailable, failed, skipped] }
+        coverage: { $ref: '#/components/schemas/SynthesisCoverage' }
+        artifact:
+          allOf: [{ $ref: '#/components/schemas/SessionKnowledgeArtifact' }]
+          nullable: true
+        reason: { type: string, enum: [no-topic-artifacts, not-configured] }
+        error:
+          allOf: [{ $ref: '#/components/schemas/UnderstandingFailure' }]
+          nullable: true
+        meta: { $ref: '#/components/schemas/UnderstandingMeta' }
+    SessionUnderstandingResult:
+      type: object
+      required: [sessionId, status, topics, curatedRecordCount, excludedRecordCount, meta]
+      properties:
+        sessionId: { type: string }
+        status: { type: string, enum: [success, empty, failed] }
+        topics:
+          type: array
+          description: Always present, including rejected candidates (status 'rejected').
+          items: { $ref: '#/components/schemas/TopicCandidate' }
+        reason:
+          type: string
+          enum: [no-semantic-records]
+          description: Only when status is 'empty'.
+        error:
+          allOf: [{ $ref: '#/components/schemas/UnderstandingFailure' }]
+          description: Only when status is 'failed'.
+        curatedRecordCount: { type: integer, minimum: 0 }
+        excludedRecordCount: { type: integer, minimum: 0 }
+        meta: { $ref: '#/components/schemas/UnderstandingMeta' }
+        qualification: { type: string, enum: [evaluated, unavailable, skipped] }
+        relationship: { type: string, enum: [evaluated, unavailable, skipped] }
+        sessionSynthesis: { $ref: '#/components/schemas/SessionSynthesisResult' }
+        range:
+          type: object
+          required: [seqFirst, seqLastExclusive, sessionRecordCount]
+          properties:
+            seqFirst: { type: integer, minimum: 0 }
+            seqLastExclusive: { type: integer, minimum: 1 }
+            sessionRecordCount: { type: integer, minimum: 0 }
+          description: Only on understand-range responses.
+
+    # -------- search --------
+    HybridSearchInput:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: { type: string, minLength: 1, maxLength: 512 }
+        limit: { type: integer, minimum: 1, maximum: 50, default: 5 }
+        statuses:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { $ref: '#/components/schemas/MemoryStatus' }
+          description: Default ['active'] at service level.
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        scope: { $ref: '#/components/schemas/MemoryScope' }
+        type: { $ref: '#/components/schemas/MemoryType' }
+        tag: { type: string, minLength: 1, maxLength: 200 }
+        corpus: { $ref: '#/components/schemas/CorpusFilter' }
+        description: Omitted corpus defaults to 'canonical' at route level.
+    HybridSearchOutcome:
+      type: object
+      required: [query, results, meta]
+      properties:
+        query: { type: string, description: The RAW request query string, untrimmed. }
+        results:
+          type: array
+          items:
+            type: object
+            required: [memory, score, matchType, duplicateResultsCollapsed]
+            properties:
+              memory: { $ref: '#/components/schemas/Memory' }
+              score: { type: number, description: 6-decimal hybrid score; not a probability. }
+              matchType: { type: string, enum: [exact, lexical, semantic, hybrid] }
+              similarity:
+                type: number
+                description: 1 - cosine distance, present only when semantic evidence contributed above the floor.
+              embedding:
+                type: object
+                required: [provider, model]
+                properties:
+                  provider: { type: string }
+                  model: { type: string }
+                description: Present under the same condition as similarity.
+              duplicateResultsCollapsed: { type: integer, minimum: 0 }
+        meta:
+          type: object
+          required: [count, lexicalCandidates, semanticCandidates, duplicatesCollapsed, minSimilarityFloor, provider, model, durationMs]
+          properties:
+            count: { type: integer, minimum: 0 }
+            lexicalCandidates: { type: integer, minimum: 0 }
+            semanticCandidates: { type: integer, minimum: 0 }
+            duplicatesCollapsed: { type: integer, minimum: 0 }
+            minSimilarityFloor: { type: number }
+            provider: { type: string }
+            model: { type: string }
+            durationMs: { type: integer, minimum: 0 }
+
+    # -------- context --------
+    ContextRequestInput:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: { type: string, minLength: 1, maxLength: 512 }
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        scope: { $ref: '#/components/schemas/MemoryScope' }
+        type: { $ref: '#/components/schemas/MemoryType' }
+        tag: { type: string, minLength: 1, maxLength: 200 }
+        corpus: { $ref: '#/components/schemas/CorpusFilter' }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        budgetChars: { type: integer, minimum: 1, maximum: 24000 }
+        maxMemories: { type: integer, minimum: 1, maximum: 25 }
+        includeHistorical: { type: boolean }
+        includeApplicability: { type: boolean }
+        maxEnriched: { type: integer, minimum: 1, maximum: 25 }
+        description: Omitted corpus defaults to 'canonical' at route level.
+    ContextPackage:
+      type: object
+      required: [query, items, omitted, rendered, meta]
+      properties:
+        query: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            required: [rank, memoryId, type, title, summary, content, tags, origin, scope, projectId, similarity, provenance]
+            properties:
+              rank: { type: integer, minimum: 0 }
+              memoryId: { type: string }
+              type: { $ref: '#/components/schemas/MemoryType' }
+              title: { type: string }
+              summary: { type: string }
+              content: { type: string }
+              tags: { type: array, items: { type: string } }
+              origin: { $ref: '#/components/schemas/MemoryOrigin' }
+              scope: { $ref: '#/components/schemas/MemoryScope' }
+              projectId:
+                nullable: true
+                allOf: [{ $ref: '#/components/schemas/Uuid' }]
+              projectName: { type: string }
+              similarity: { type: number }
+              provenance:
+                type: object
+                required: [sources, retrievedVia]
+                properties:
+                  sources: { type: array, items: { type: object } }
+                  retrievedVia:
+                    type: object
+                    required: [provider, model]
+                    properties:
+                      provider: { type: string }
+                      model: { type: string }
+              applicability:
+                type: object
+                required: [memoryId, status]
+                properties:
+                  memoryId: { type: string }
+                  status: { type: string, enum: [applicable, partially_applicable, not_applicable, uncertain] }
+                  whyRelevant: { type: string }
+                  matches: { type: array, items: { type: string } }
+                  differences: { type: array, items: { type: string } }
+                  constraints: { type: array, items: { type: string } }
+                  conflicts: { type: array, items: { type: string } }
+                  reusableKnowledge: { type: array, items: { type: string } }
+                  confidence: { $ref: '#/components/schemas/Confidence' }
+              currentness: { type: string, enum: [current, historical, superseded, deprecated, conflicted, uncertain] }
+              evolution:
+                type: object
+                required: [signals, conflicts, eventCount]
+                properties:
+                  signals: { type: array, items: { type: string } }
+                  introducedAt: { type: string }
+                  originSessionId:
+                    nullable: true
+                    type: string
+                  lastEventAt:
+                    nullable: true
+                    type: string
+                  conflicts: { type: array, items: { type: string } }
+                  eventCount: { type: integer, minimum: 0 }
+                  unresolvedConflicts: { type: integer, minimum: 0 }
+                  unavailable: { type: boolean }
+              relationships:
+                type: array
+                items:
+                  type: object
+                  required: [relatedMemoryId, type, kind]
+                  properties:
+                    relatedMemoryId: { type: string }
+                    type: { type: string }
+                    kind: { type: string, enum: [phase8_similarity, phase13_evolution] }
+                    detail: { type: string }
+              whyIncluded:
+                type: array
+                items:
+                  type: object
+                  required: [reason]
+                  properties:
+                    reason: { type: string }
+                    detail: { type: string }
+              requestUnderstanding:
+                type: object
+                required: [taskType, technologies, confidence]
+                properties:
+                  taskType: { type: string }
+                  technologies: { type: array, items: { type: string } }
+                  confidence: { $ref: '#/components/schemas/Confidence' }
+              graph:
+                type: object
+                required: [connectedCount, edgeCount, depth, truncated, omittedNodes, connections, contradictions, governance]
+                properties:
+                  connectedCount: { type: integer, minimum: 0 }
+                  edgeCount: { type: integer, minimum: 0 }
+                  depth: { type: integer, minimum: 0 }
+                  truncated: { type: boolean }
+                  omittedNodes: { type: integer, minimum: 0 }
+                  connections: { type: array, items: { type: object } }
+                  lineageCurrentNodeId:
+                    nullable: true
+                    type: string
+                  clusterIds: { type: array, items: { type: string } }
+                  contradictions: { type: integer, minimum: 0 }
+                  governance: { type: string }
+        omitted:
+          type: array
+          items:
+            type: object
+            required: [memoryId, stage, detail]
+            properties:
+              memoryId: { type: string }
+              stage: { type: string, enum: [ineligible, duplicate, budget, max_items] }
+              detail: { type: string }
+        rendered: { type: string, description: Deterministic markdown/plain text; the only field intended for agent injection; length <= requested budgetChars. }
+        meta:
+          type: object
+          required: [requestedBudgetChars, usedChars, selectedCount, retrievedCount, omittedCount]
+          properties:
+            requestedBudgetChars: { type: integer, minimum: 0 }
+            usedChars: { type: integer, minimum: 0, description: Always equals rendered.length. }
+            selectedCount: { type: integer, minimum: 0 }
+            retrievedCount: { type: integer, minimum: 0 }
+            omittedCount: { type: integer, minimum: 0 }
+            applicability: { type: string, enum: [evaluated, unavailable, skipped] }
+            retrievalProvider:
+              type: object
+              required: [provider, model]
+              properties:
+                provider: { type: string }
+                model: { type: string }
+            applicabilityProvider: { type: string }
+
+    # -------- decisions & proposals --------
+    ArtifactReference:
+      type: object
+      required: [topicId, artifactId, sourceRecordIds, sourceFingerprint, documentHash, artifactVersion]
+      additionalProperties: false
+      properties:
+        topicId: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        artifactId: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        sourceRecordIds:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128 }
+        sourceFingerprint: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        documentHash: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        artifactVersion: { type: integer, minimum: 1, maximum: 100 }
+      description: Approval-time validation additionally REQUIRES unique ids and exact equality with the proposal's raw-record sources.
+    MemoryProposalStrict:
+      type: object
+      additionalProperties: false
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        type: { $ref: '#/components/schemas/MemoryType' }
+        scope: { $ref: '#/components/schemas/MemoryScope' }
+        projectId:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Uuid' }]
+        featureIds: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Uuid' } }
+        title: { type: string, minLength: 1, maxLength: 500 }
+        content: { type: string, minLength: 1, maxLength: 100000 }
+        summary: { type: string, minLength: 1, maxLength: 10000 }
+        importance: { $ref: '#/components/schemas/ImportanceLevel' }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        status: { $ref: '#/components/schemas/MemoryStatus' }
+        origin: { $ref: '#/components/schemas/MemoryOrigin' }
+        corpus: { $ref: '#/components/schemas/MemoryCorpus' }
+        sources: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/MemorySource' } }
+        tags: { type: array, maxItems: 100, items: { type: string, maxLength: 200 } }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        updatedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        knowledgeEffectiveAt: { $ref: '#/components/schemas/IsoTimestamp' }
+    MemoryDecision:
+      type: string
+      enum: [approved, rejected, deferred]
+    MemoryDecisionRecord:
+      type: object
+      required: [id, candidateId, decision, actor, createdAt]
+      properties:
+        id: { type: string }
+        candidateId: { type: string, maxLength: 64 }
+        sessionId: { type: string, description: Present for archived-session decisions. }
+        externalRef: { type: string, description: Present for external (OpenCode) decisions. }
+        decision:
+          type: string
+          enum: [approved, rejected, deferred, pending, superseded]
+          description: pending/superseded are durable PROPOSAL lifecycle states, not decision outcomes.
+        actor:
+          type: string
+          enum: [human, agent, system]
+          x-trust-note: Caller data. The backend only enforces 'human' for mutations; it does not verify identity.
+        note: { type: string, maxLength: 500 }
+        memoryId: { type: string, description: ONLY for approved decisions. }
+        proposal: { $ref: '#/components/schemas/Memory' }
+        proposalVersion: { type: integer, minimum: 1 }
+        proposalContext:
+          type: object
+          description: OpenCode task/question binding (taskFingerprint, seqFirst, seqLastExclusive, assessmentFingerprint, assessmentVersion, supersedesCandidateId, artifact).
+        artifact:
+          type: object
+          deprecated: true
+          description: Top-level artifact key modeled by some records; proposalContext.artifact is the store location for external proposals.
+        presentedAt:
+          type: string
+          nullable: true
+        decidedAt:
+          type: string
+          nullable: true
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+    DecisionResult:
+      type: object
+      required: [decision]
+      properties:
+        decision: { $ref: '#/components/schemas/MemoryDecisionRecord' }
+        memory:
+          $ref: '#/components/schemas/Memory'
+      description: memory present ONLY for approved decisions.
+
+    SessionDecisionInput:
+      type: object
+      required: [candidateId, decision]
+      additionalProperties: false
+      properties:
+        candidateId: { type: string, minLength: 1, maxLength: 64 }
+        decision: { $ref: '#/components/schemas/MemoryDecision' }
+        actor:
+          type: string
+          enum: [human]
+          x-trust-note: Caller data; defaults to 'human' when omitted.
+        note: { type: string, maxLength: 500 }
+        proposal:
+          $ref: '#/components/schemas/MemoryProposalStrict'
+          description: REQUIRED for approved decisions; reduced, but the service re-validates active/canonical/scope/provenance/artifact rules.
+        artifact:
+          $ref: '#/components/schemas/ArtifactReference'
+          description: Optional for approvals; must exactly match proposed evidence.
+    ExternalDecisionInput:
+      type: object
+      required: [externalRef, candidateId, decision]
+      additionalProperties: false
+      properties:
+        externalRef: { type: string, minLength: 1, maxLength: 2000, pattern: 'opencode://.*', description: Wet-validated at service level as '^opencode://.*' with no whitespace.' }
+        candidateId: { type: string, minLength: 1, maxLength: 64 }
+        decision: { $ref: '#/components/schemas/MemoryDecision' }
+        actor: { type: string, enum: [human] }
+        note: { type: string, maxLength: 500 }
+        proposal: { $ref: '#/components/schemas/MemoryProposalStrict' }
+        proposalVersion: { type: integer, minimum: 1 }
+      description: For pending rows, proposalVersion must equal the pending version or 409.
+    ExternalProposalInput:
+      type: object
+      required: [externalRef, candidateId, proposal, proposalContext]
+      additionalProperties: false
+      properties:
+        externalRef: { type: string, minLength: 1, maxLength: 2000, pattern: 'opencode://.*' }
+        candidateId: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        proposal: { $ref: '#/components/schemas/MemoryProposalStrict' }
+        proposalContext:
+          type: object
+          required: [taskFingerprint, seqFirst, seqLastExclusive, assessmentFingerprint, assessmentVersion]
+          additionalProperties: false
+          properties:
+            taskFingerprint: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+            seqFirst: { type: integer, minimum: 0, maximum: 2147483647 }
+            seqLastExclusive: { type: integer, minimum: 1, maximum: 2147483647 }
+            assessmentFingerprint: { type: string, minLength: 1, maxLength: 128 }
+            assessmentVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+            supersedesCandidateId: { type: string, pattern: '^[a-fA-F0-9]{64}$' }
+        artifact: { $ref: '#/components/schemas/ArtifactReference' }
+      description: |
+        Route rules: proposal must be active canonical knowledge with external
+        sources matching externalRef; candidateId must match the SHA-256 of
+        JSON.stringify({sourceIdentity, title, summary, content, scope,
+        projectId}) — a real implemented formula (with a JS-JSON caveat as an
+        open contract question for the Rust successor).
+    PresentedProposalInput:
+      type: object
+      required: [externalRef, proposalVersion]
+      additionalProperties: false
+      properties:
+        externalRef: { type: string, minLength: 1, maxLength: 2000 }
+        proposalVersion: { type: integer, minimum: 1, maximum: 2147483647 }
+
+    # -------- embeddings / reuse feedback / evolution --------
+    MemoryIndexOutcome:
+      type: object
+      required: [memoryId, status, meta]
+      properties:
+        memoryId: { $ref: '#/components/schemas/Uuid' }
+        status: { type: string, enum: [embedded, current] }
+        meta:
+          type: object
+          required: [provider, model, dimensions, durationMs, normalized]
+          properties:
+            provider: { type: string }
+            model: { type: string }
+            dimensions: { type: integer, minimum: 0 }
+            durationMs: { type: integer, minimum: 0 }
+            normalized: { type: boolean }
+    ReuseFeedbackInput:
+      type: object
+      required: [sessionId, outcome, reuseAction]
+      additionalProperties: false
+      properties:
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        outcome: { type: string, minLength: 1, maxLength: 40 }
+        reuseAction: { type: string, minLength: 1, maxLength: 40 }
+        actor: { type: string, enum: [human, agent, system], default: human }
+        note: { type: string, maxLength: 500 }
+        applicabilityStatus: { type: string, enum: [applicable, partially_applicable, not_applicable, uncertain] }
+      description: Valid/enforced values at the service layer; validation failures of enum-level shapes are surfaced by values (outcome strings are validated to known values downstream).
+    ReuseFeedbackRecord:
+      type: object
+      required: [id, memoryId, sessionId, outcome, reuseAction, actor, createdAt]
+      properties:
+        id: { type: string }
+        memoryId: { $ref: '#/components/schemas/Uuid' }
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        outcome: { type: string, enum: [useful, partially_useful, not_useful, incorrect, outdated] }
+        reuseAction: { type: string, enum: [used_as_is, adapted, not_used] }
+        actor: { type: string, enum: [human, agent, system] }
+        note: { type: string, maxLength: 500 }
+        applicabilityStatus: { type: string, enum: [applicable, partially_applicable, not_applicable, uncertain] }
+        createdAt: { $ref: '#/components/schemas/IsoTimestamp' }
+    KnowledgeEvolutionResult:
+      type: object
+      required: [status, memoryId, origin, events, rejected, analysis, meta]
+      properties:
+        status: { type: string, enum: [available, partial, unavailable, failed] }
+        memoryId: { $ref: '#/components/schemas/Uuid' }
+        origin:
+          type: object
+          required: [memoryId, sessionId, topicId, sourceRecordIds, occurredAt, resolution, detail]
+          properties:
+            memoryId: { type: string }
+            sessionId:
+              nullable: true
+              type: string
+            topicId:
+              nullable: true
+              type: string
+            sourceRecordIds: { type: array, items: { type: string } }
+            occurredAt:
+              nullable: true
+              type: string
+            resolution: { type: string, enum: [resolved, partial, unknown] }
+            detail: { type: string }
+        events:
+          type: array
+          items:
+            type: object
+            required: [evolutionId, eventType, status, signal, sourceMemoryId, targetSessionId, evidence, explanation]
+            properties:
+              evolutionId: { type: string }
+              eventType: { type: string, enum: [introduced, reused, extended, adapted, validated, contradicted, superseded, deprecated] }
+              status: { type: string, enum: [observed, inferred, unknown, conflict] }
+              signal: { type: string, enum: [retrieved, delivered, applicable, reused, validated, governance] }
+              sourceMemoryId: { type: string }
+              originSessionId:
+                nullable: true
+                type: string
+              originTopicId:
+                nullable: true
+                type: string
+              targetMemoryId:
+                nullable: true
+                type: string
+              targetSessionId: { type: string }
+              targetTopicId:
+                nullable: true
+                type: string
+              observedAt:
+                nullable: true
+                type: string
+              evidence:
+                type: array
+                items:
+                  type: object
+                  required: [kind, sessionId, sourceRecordIds, detail]
+                  properties:
+                    kind: { type: string, enum: [source_record, reuse_feedback, memory_decision, memory_relationship, lifecycle_status] }
+                    sessionId: { type: string }
+                    topicId: { type: string }
+                    sourceRecordIds: { type: array, items: { type: string } }
+                    relatedMemoryId: { type: string }
+                    actor: { type: string }
+                    occurredAt: { type: string }
+                    detail: { type: string }
+              explanation: { type: string }
+              confidence: { $ref: '#/components/schemas/Confidence' }
+        rejected:
+          type: array
+          items:
+            type: object
+            required: [stage, rule, detail]
+            properties:
+              stage: { type: string, enum: [schema, evidence, chronology, boundary] }
+              rule: { type: string }
+              detail: { type: string }
+              source: { type: object }
+        analysis:
+          type: object
+          required: [laterSessionsExamined, candidatesAnalysed, candidatesSkipped, limit]
+          properties:
+            laterSessionsExamined: { type: integer, minimum: 0 }
+            candidatesAnalysed: { type: integer, minimum: 0 }
+            candidatesSkipped: { type: integer, minimum: 0 }
+            limit: { type: integer, minimum: 0 }
+        reason: { type: string, enum: [no-origin, no-evidence, not-configured] }
+        meta:
+          type: object
+          required: [provider, promptVersion, durationMs]
+          properties:
+            provider: { type: string }
+            model: { type: string }
+            promptVersion: { type: string }
+            durationMs: { type: integer, minimum: 0 }
+        markdown:
+          type: string
+          description: Added by the route for an existing memory (rendered artifact).
+
+    # -------- knowledge graph --------
+    KnowledgeGraphSnapshot:
+      type: object
+      required: [generatedAt, seedIds, scope, traversal, contradictions, clusters, dependencies, patterns, statistics, limits, governance]
+      properties:
+        generatedAt: { $ref: '#/components/schemas/IsoTimestamp' }
+        seedIds: { type: array, items: { type: string } }
+        scope:
+          type: object
+          required: [projectId, corpus]
+          properties:
+            projectId:
+              nullable: true
+              type: string
+            corpus: { $ref: '#/components/schemas/MemoryCorpus' }
+        traversal:
+          type: object
+          required: [seedIds, nodes, edges, paths, depth, omittedNodes, truncated, limits, epistemicStatus]
+          properties:
+            seedIds: { type: array, items: { type: string } }
+            nodes:
+              type: array
+              items: { $ref: '#/components/schemas/KnowledgeGraphNode' }
+            edges:
+              type: array
+              items: { $ref: '#/components/schemas/KnowledgeGraphEdge' }
+            paths:
+              type: array
+              items: { $ref: '#/components/schemas/KnowledgeGraphPath' }
+            depth: { type: integer, minimum: 0 }
+            omittedNodes: { type: integer, minimum: 0 }
+            truncated: { type: boolean }
+            limits: { $ref: '#/components/schemas/GraphTraversalLimits' }
+            epistemicStatus: { $ref: '#/components/schemas/GraphEpistemicStatus' }
+        lineage:
+          type: array
+          items:
+            type: object
+            required: [transitions, conflicts, ambiguousRoot, epistemicStatus]
+            properties:
+              rootMemoryId:
+                nullable: true
+                type: string
+              currentNodeId:
+                nullable: true
+                type: string
+              transitions:
+                type: array
+                items:
+                  type: object
+                  required: [fromId, toId, transition, edgeId, explanation]
+                  properties:
+                    fromId: { type: string }
+                    toId: { type: string }
+                    transition: { type: string, enum: [origin, extension, adaptation, reuse, validation, supersession, deprecation] }
+                    edgeId: { type: string }
+                    explanation: { type: string }
+              conflicts: { type: array, items: { type: string } }
+              ambiguousRoot: { type: boolean }
+              epistemicStatus: { $ref: '#/components/schemas/GraphEpistemicStatus' }
+        contradictions:
+          type: object
+          required: [nodes, conflictEdges, unresolvedCount, projects, propagation, explanation]
+          properties:
+            nodes: { type: array, items: { type: object }, description: Contradiction nodes; inner projection opaque in this freeze. }
+            conflictEdges: { type: array, items: { type: object }, description: Opaque in this freeze. }
+            unresolvedCount: { type: integer, minimum: 0 }
+            projects: { type: array, items: { type: string } }
+            propagation: { type: string, enum: [direct_only] }
+            explanation: { type: string }
+        clusters:
+          type: array
+          items:
+            type: object
+            required: [clusterId, label, members, signals, epistemicStatus]
+            properties:
+              clusterId: { type: string }
+              label: { type: string }
+              members: { type: array, items: { type: string } }
+              signals: { type: array, items: { type: object } }
+              epistemicStatus: { type: string, enum: [derived] }
+        dependencies:
+          type: array
+          items:
+            type: object
+            required: [fromId, toId, evidenceKind, evidence, epistemicStatus, explanation]
+            properties:
+              fromId: { type: string }
+              toId: { type: string }
+              evidenceKind: { type: string, enum: [explicit_relationship, evolution_evidence, shared_technology] }
+              evidence: { type: array, items: { type: string } }
+              epistemicStatus: { $ref: '#/components/schemas/GraphEpistemicStatus' }
+              explanation: { type: string }
+        patterns:
+          type: array
+          items:
+            type: object
+            required: [patternId, shape, memberIds, epistemicStatus, explanation, occurrences]
+            properties:
+              patternId: { type: string }
+              shape: { type: array, items: { type: string } }
+              memberIds: { type: array, items: { type: string } }
+              epistemicStatus: { $ref: '#/components/schemas/GraphEpistemicStatus' }
+              explanation: { type: string }
+              occurrences: { type: integer, minimum: 0 }
+        statistics:
+          type: object
+          required: [seedCount, nodesVisited, edgesVisited, pathCount, omittedNodes, queries]
+          properties:
+            seedCount: { type: integer, minimum: 0 }
+            nodesVisited: { type: integer, minimum: 0 }
+            edgesVisited: { type: integer, minimum: 0 }
+            pathCount: { type: integer, minimum: 0 }
+            omittedNodes: { type: integer, minimum: 0 }
+            queries: { type: integer, minimum: 0 }
+        limits: { $ref: '#/components/schemas/GraphTraversalLimits' }
+        governance: { type: string, description: Fixed governance notice string }
+    KnowledgeGraphNode:
+      type: object
+      required: [id, nodeType, title, summary, projectId, corpus, provenance]
+      properties:
+        id: { type: string }
+        nodeType: { type: string, enum: [memory, session] }
+        title: { type: string }
+        summary: { type: string }
+        status: { $ref: '#/components/schemas/MemoryStatus' }
+        projectId:
+          nullable: true
+          type: string
+        corpus: { $ref: '#/components/schemas/MemoryCorpus' }
+        startedAt: { type: string, description: session nodes only }
+        provenance:
+          type: object
+          required: [sourceCount, sessionIds]
+          properties:
+            sourceCount: { type: integer, minimum: 0 }
+            sessionIds: { type: array, items: { type: string } }
+    KnowledgeGraphEdge:
+      type: object
+      required: [id, fromId, toId, edgeType, origin, direction, epistemicStatus, explanation, evidence]
+      properties:
+        id: { type: string }
+        fromId: { type: string }
+        toId: { type: string }
+        edgeType: { type: string }
+        origin: { type: string, enum: [stored_relationship, evolution, provenance, derived] }
+        relationshipOrigin: { $ref: '#/components/schemas/RelationshipOrigin', description: stored_relationship edges only }
+        direction: { type: string, enum: [directional, symmetric] }
+        epistemicStatus: { $ref: '#/components/schemas/GraphEpistemicStatus' }
+        explanation: { type: string }
+        evidence: { type: array, items: { type: object } }
+        confidence: { $ref: '#/components/schemas/Confidence' }
+        observedAt: { type: string }
+    KnowledgeGraphPath:
+      type: object
+      required: [toId, depth, steps, summary]
+      properties:
+        toId: { type: string }
+        depth: { type: integer, minimum: 0 }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [edgeId, edgeType, origin, explanation]
+            properties:
+              edgeId: { type: string }
+              edgeType: { type: string }
+              origin: { type: string }
+              explanation: { type: string }
+        summary: { type: string }
+    GraphTraversalLimits:
+      type: object
+      required: [maxDepth, maxNodes, maxEdges, maxPaths]
+      properties:
+        maxDepth: { type: integer, minimum: 0, maximum: 3 }
+        maxNodes: { type: integer, minimum: 1, maximum: 200 }
+        maxEdges: { type: integer, minimum: 1, maximum: 400 }
+        maxPaths: { type: integer, minimum: 1, maximum: 200 }
+    GraphEpistemicStatus:
+      type: string
+      enum: [observed, derived, inferred, unknown, conflicted]
+      description: Worked-out status across graph evidence.

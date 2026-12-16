@@ -1,0 +1,61 @@
+{
+  "scenario": "golden-fixture-v1",
+  "groundTruth": {
+    "gitHead": "f0e495b47b763895da39687be4e814754bcf482c",
+    "auditedAt": "2026-10-20",
+    "sourceFiles": [
+      "server/src/api/httpServer.ts",
+      "server/src/api/requestValidation.ts",
+      "server/src/application/services/*",
+      "src/domain/*"
+    ]
+  },
+  "demoValues": {
+    "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+    "featureId": "0190c0e0-0000-7000-8000-00000000000f",
+    "atlasSessionId": "0190c0e0-0000-7000-8000-000000000002",
+    "atlasMemoryId": "0190c0e0-0000-7000-8000-000000000101",
+    "recordIds": [
+      "0190c0e0-0000-7000-8000-000000000011",
+      "0190c0e0-0000-7000-8000-000000000012",
+      "0190c0e0-0000-7000-8000-000000000013"
+    ],
+    "externalRef": "opencode://session/ses_demo123/task/3-7",
+    "externalProposalMemoryId": "0190c0e0-0000-7000-8000-000000000001",
+    "candidateId": "6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2",
+    "taskFingerprint": "014a2dd47d5ca1559cf6495d3b9c63fe25db2418b36a0299f309a5e0ad05e1d1",
+    "assessmentFingerprint": "fd00900d8e13db6c742729bfd3ad2abb316d58754d04dcc9e0b7af1825824caa"
+  },
+  "computedHashes": {
+    "candidateId": {
+      "formula": "sha256(JSON.stringify({sourceIdentity: externalRef, title, summary, content, scope, projectId}))",
+      "sourceReference": "server/src/application/services/memoryDecisionService.ts registerExternalProposal + server/src/native-plugin/main.ts proposalVersionId",
+      "verified": true
+    },
+    "taskFingerprint": {
+      "formula": "sha256('task-boundary-v1\\n<atlasSessionId>\\n<seqFirst>\\n<seqLastExclusive>\\n<signal>')",
+      "demoInputs": { "atlasSessionId": "0190c0e0-0000-7000-8000-000000000002", "seqFirst": 3, "seqLastExclusive": 7, "signal": "completion-cue" },
+      "sourceReference": "server/src/native-plugin/taskBoundary.ts candidateFingerprint",
+      "verified": true
+    },
+    "assessmentFingerprint": {
+      "formula": "sha256('task-assessment-v1\\n<atlasSessionId>\\n<seqFirst>\\n<seqLastExclusive>\\n<version>\\n<state>')",
+      "demoInputs": { "atlasSessionId": "0190c0e0-0000-7000-8000-000000000002", "seqFirst": 3, "seqLastExclusive": 7, "version": 1, "state": "completion_candidate" },
+      "sourceReference": "server/src/native-plugin/taskAssessment.ts assessmentFingerprint",
+      "verified": true
+    }
+  },
+  "runtimeVaryingFields": {
+    "note": "Some fields are produced at runtime by the server (durations, new ids, provider echo). Fixture values are deterministic placeholders; parity tests must normalize these fields before comparison.",
+    "fields": [
+      "meta.durationMs (search, context compile, evolution)",
+      "server-generated ids (decision id, reuse feedback id - uuidv7 shape)",
+      "meta.provider / meta.model / retrievalProvider / embedding (echo the configured embedding provider identity)",
+      "similarity / score values (depend on live embedding results)",
+      "evolution.200.json: events[].evolutionId (deterministic hash over run inputs - placeholder) and markdown (rendered from the run result - abbreviated here)"
+    ]
+  },
+  "notFetched": [
+    "POST /api/sessions/{sessionId}/decisions (archived-path decision with topic artifact) is documented in core.openapi.yaml but has NO golden fixture: the topic artifact binding (topicId, sourceFingerprint, documentHash) is derived from CuratedSessionRecords and full TopicKnowledge, which cannot be grounded deterministically without a live understand run. Cross-checks for this route rely on the OpenAPI schema only."
+  ]
+}

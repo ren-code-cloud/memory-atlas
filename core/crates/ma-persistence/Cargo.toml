@@ -1,0 +1,18 @@
+[package]
+name = "ma-persistence"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+ma-application = { path = "../ma-application" }
+serde_json.workspace = true
+chrono.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+
+[lints]
+workspace = true

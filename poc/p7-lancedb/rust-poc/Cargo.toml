@@ -1,0 +1,9 @@
+[package]
+name = "p7-lancedb-rust-probe"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+futures = "0.3.34"
+lancedb = "0.42.1"
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }

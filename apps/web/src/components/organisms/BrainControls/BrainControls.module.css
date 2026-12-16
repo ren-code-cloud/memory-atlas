@@ -1,0 +1,38 @@
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  background: var(--color-surface-glass);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-panel);
+}
+
+.control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-secondary);
+  transition:
+    color var(--duration-fast) var(--ease-out-quart),
+    background-color var(--duration-fast) var(--ease-out-quart);
+}
+
+.control:hover {
+  color: var(--color-ink);
+  background: var(--color-hover);
+}
+
+.control:disabled {
+  color: var(--color-ink-faint);
+  cursor: default;
+}
+
+.control:disabled:hover {
+  background: none;
+}

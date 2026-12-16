@@ -1,0 +1,86 @@
+.panel { display: grid; gap: 0.6rem; }
+
+.headRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.heading { font-size: 0.78rem; font-weight: 600; }
+.stat { font-size: 0.7rem; opacity: 0.7; }
+.statRow { display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.66rem; opacity: 0.65; }
+
+.epistemic {
+  padding: 0.02rem 0.34rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.63rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.observed { color: #9fe6b4; }
+.derived { color: #a9cdff; }
+.inferred { color: #ffd79a; }
+.unknown { color: #b9c4d6; }
+.conflicted { color: #ffb3b3; }
+
+.limited {
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid rgba(255, 215, 154, 0.35);
+  border-radius: 6px;
+  background: rgba(255, 200, 100, 0.08);
+  font-size: 0.73rem;
+  line-height: 1.45;
+}
+
+.disclosure summary { cursor: pointer; font-size: 0.75rem; opacity: 0.8; }
+
+.list { margin: 0.4rem 0 0; padding-left: 1.05rem; display: grid; gap: 0.3rem; font-size: 0.72rem; line-height: 1.45; }
+.nested { margin: 0.2rem 0 0; padding-left: 0.9rem; display: grid; gap: 0.2rem; }
+.paths { margin: 0.4rem 0 0; padding-left: 1.05rem; display: grid; gap: 0.4rem; font-size: 0.72rem; }
+.depth { font-size: 0.65rem; opacity: 0.6; }
+.nodeType { font-size: 0.64rem; opacity: 0.6; margin-left: 0.25rem; }
+.nodeTitle { margin-top: 0.1rem; }
+.nodeProv { font-size: 0.66rem; opacity: 0.6; }
+.why { margin: 0.15rem 0 0; font-size: 0.68rem; opacity: 0.7; line-height: 1.4; }
+.ambiguous { font-size: 0.66rem; opacity: 0.7; }
+
+.pathChain { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.2rem; }
+.step {
+  padding: 0.02rem 0.3rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  font-size: 0.65rem;
+}
+.step em { font-style: normal; opacity: 0.6; margin-left: 0.2rem; }
+
+.status {
+  margin-left: 0.3rem;
+  padding: 0.01rem 0.28rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.61rem;
+  text-transform: uppercase;
+}
+.status.active { color: #9fe6b4; }
+.status.superseded { color: #ffd79a; }
+.status.invalidated { color: #d9b3ff; }
+.status.archived { color: #b9c4d6; }
+
+.conflictNote {
+  margin: 0.3rem 0 0;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid rgba(255, 179, 179, 0.35);
+  border-radius: 6px;
+  background: rgba(255, 120, 120, 0.08);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.muted { margin: 0.3rem 0 0; font-size: 0.72rem; opacity: 0.7; }
+code { font-size: 0.66rem; }
+
+.governance {
+  margin: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.68rem;
+  opacity: 0.65;
+  line-height: 1.45;
+}

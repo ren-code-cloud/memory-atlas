@@ -1,0 +1,4 @@
+allowBuilds:
+  esbuild: true
+  # Native msgpack acceleration is optional; the plugin bundle does not need it.
+  msgpackr-extract: false

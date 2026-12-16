@@ -1,0 +1,1095 @@
+{
+  "description": "Shared offline differential battery for the three external-proposal endpoints (verify-external-transport-parity.ts TS side; core/crates/ma-server/tests/transport_parity.rs Rust side). Rows execute in order against a fresh in-memory state per side; auth rows execute against a separate token-configured instance. Each side has a COMPLETE expectation column (ts / rust) recorded from that side's independently executed behavior; 'expect' documents the contract-frozen ideal. Rows flagged knownDivergence carry an explicit disposition; they must not be masked by relaxing either implementation.",
+  "_tsRegisterBoundaryFix": "RESOLVED by owner-commissioned repair (regression task 'Repair TypeScript External Proposal Registration'): requestValidation.ts integerInRange now returns the validated number (was void); parseExternalProposal binds the real seqFirst / seqLastExclusive / assessmentVersion instead of void; the context-range guard (seqLastExclusive <= seqFirst) is live and empirically fires through HTTP (row b07, now equal on both sides); parsePresentedExternalProposal uses the direct call (the comma-operator workaround was removed; behavior identical). Empirically confirmed post-fix: every previously 400 'proposalContext has an invalid task/question binding' row now passes the boundary + service and reaches the decisions-repository call, which, with the offline dead-pool guard, answers 500 'Unexpected failure' (_FATAL at connect, zero database access). REMAINING LIMITATION: the decisions repository is hard-wired inside createApiServer (httpServer.ts:441-444, createMemoryDecisionRepository()) and is NOT injectable, so repository-coupled rows (b01, b02, b03, b15, b17, b20, b24) cannot observe a successful response offline; TS parity is verified up to the persistence call for those rows, and the routing/validation semantics they exercise were verified on the rows that stay repo-free.",
+  "_offlineGuard": "CRITICAL SAFETY property of this battery: the TS runner sets DATABASE_URL to a dead endpoint at process start; the Rust runner is a pure oneshot router with an in-memory ledger. Neither side may access a real database under any circumstance.",
+  "notes": [
+    "candidates: the frozen fixture identity 6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2 is the sha256 canonicalMemory identity computed identically by both implementations (empirically confirmed on the TS side: the identity check passes before the persistence call).",
+    "{{b01.candidateId}} placeholders are substituted from the row tha t captured them.",
+    "Key-set assertions compare SORTED key arrays on both sides: the TypeScript store's jsonb rekey round trip legitimately reorders response keys (contract allows normalized object key order); arrays/dispositions/messages are compared verbatim.",
+    "iso-month-name: the timestamp-parity defect is RESOLVED (Date.parse-alignment commission). The Rust boundary now accepts the probed Date.parse forms: exact ES ISO grammar (date-only, T/t/space + HH:MM[:SS[.f]], Z, ±HH:MM, ±HHMM, hour 24 at midnight, seconds <=59) and a bounded legacy subset (English month names full/abbrev, day-first, US slash forms, am/pm, GMT/GMT±HHMM/±HH:MM/±HHMM zones, legacy second rollover to any two digits, leading 'word,' skip, RFC weekday forms). Residual documented divergence: strings only the incumbent's legacy scanner quirks accept (row b35 '@' delimiter and comma-tangled forms) are rejected by the Rust boundary; byte-accurate V8 legacy scanning ('October , 2026' empty-day forms) was deliberately not ported to avoid an unrestricted parser.",
+    "timestamp-row identity: rows b27-b34 each carry their own candidateId (recomputed from the service identity formula sha256({sourceIdentity: externalRef, title, summary, content, scope, projectId})), their own valid OpenCode task reference, and their own taskFingerprint placeholder, so the replay comparison cannot consume the timestamp delta and neither implementation masks a timestamp divergence behind a 409. Identity formula parity across both implementations is confirmed via b01's frozen identity.",
+    "empty-body / missing-content-type / wrong-content-type semantics were empirically confirmed against the installed express 5.2.1 + body-parser 2.3.0 (see report) and fixed in the Rust boundary to match.",
+    "401-first-on-unauthenticated-malformed-body is Rust's intentional documented deviation (bearer check before body parse); the incumbent parses the body first and surfaces malformed_json."
+  ],
+  "rows": [
+    {
+      "id": "b01-register-happy",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"opencode://session/ses_demo123/task/3-7\",\"candidateId\":\"6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2\",\"proposal\":{\"id\":\"0190c0e0-0000-7000-8000-000000000001\",\"type\":\"lesson\",\"scope\":\"project\",\"projectId\":\"0190c0e0-0000-7000-8000-00000000000a\",\"featureIds\":[],\"title\":\"Prefer forward-only additive migrations\",\"content\":\"When evolving the Memory Atlas schema, submit only additive changes: new columns with backfilled defaults, new tables, and new indexes. Do not alter or drop existing columns or tables inside the same change; destructive cleanup is planned separately in a later change with rollback documented.\",\"summary\":\"Schema changes add columns and tables without altering or dropping existing ones; destructive cleanup runs later with an explicit plan.\",\"tags\":[\"migrations\",\"database\"],\"importance\":\"medium\",\"confidence\":0.9,\"status\":\"active\",\"origin\":\"ai_extraction\",\"sources\":[{\"id\":\"0190c0e0-0000-7000-8000-00000000000b\",\"kind\":\"external\",\"role\":\"primary\",\"externalRef\":\"opencode://session/ses_demo123/task/3-7\"}],\"createdAt\":\"2026-10-20T10:00:00.000Z\",\"updatedAt\":\"2026-10-20T10:00:00.000Z\"},\"proposalContext\":{\"taskFingerprint\":\"014a2dd47d5ca1559cf6495d3b9c63fe25db2418b36a0299f309a5e0ad05e1d1\",\"seqFirst\":3,\"seqLastExclusive\":7,\"assessmentFingerprint\":\"fd00900d8e13db6c742729bfd3ad2abb316d58754d04dcc9e0b7af1825824caa\",\"assessmentVersion\":1}}",
+      "capture": "b01",
+      "securityHeaders": true,
+      "knownDivergence": "Harness limitation (_tsRegisterBoundaryFix): post-repair the request passes the TS boundary + service (candidate identity, source provenance, context binding all accept it) and dies at the PG-backed decisions-repository connect, which the offline runner pins to a dead endpoint (500). TS parity is verified up to the persistence call. The Rust side is contract-correct (201).",
+      "expect": {
+        "status": 201,
+        "keysSorted": [
+          "actor",
+          "candidateId",
+          "createdAt",
+          "decision",
+          "externalRef",
+          "id",
+          "proposal",
+          "proposalContext",
+          "proposalVersion"
+        ],
+        "fields": {
+          "decision": "pending",
+          "actor": "human",
+          "externalRef": "opencode://session/ses_demo123/task/3-7",
+          "proposalVersion": 1
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 201,
+        "keysSorted": [
+          "actor",
+          "candidateId",
+          "createdAt",
+          "decision",
+          "externalRef",
+          "id",
+          "proposal",
+          "proposalContext",
+          "proposalVersion"
+        ],
+        "fields": {
+          "decision": "pending",
+          "actor": "human",
+          "externalRef": "opencode://session/ses_demo123/task/3-7",
+          "proposalVersion": 1
+        }
+      }
+    },
+    {
+      "id": "b02-register-replay-identical",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "knownDivergence": "Follows b01 post-repair: the TS replay reaches the decisions repository (dead pool offline, 500) before it can observe the persisted row for the idempotent-replay comparison; Rust returns the existing pending row with the same id (contract-correct).",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending",
+          "actor": "human"
+        },
+        "sameAsCapture": {
+          "id": "b01"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 201,
+        "fields": {
+          "decision": "pending",
+          "actor": "human"
+        },
+        "sameAsCapture": {
+          "id": "b01"
+        }
+      }
+    },
+    {
+      "id": "b03-register-conflict-binding",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposalContext": {
+          "seqFirst": 4
+        }
+      },
+      "knownDivergence": "Follows b01 post-repair: the conflict comparison in TS requires first reading the existing row from the decisions repository, which is unreachable with the dead-pool offline guard (500); the value-inequality conflict branch cannot be observed offline. Rust returns the 409 from the value-equality replay comparison (contract-correct).",
+      "expect": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal identity already exists with different content or task binding"
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal identity already exists with different content or task binding"
+      }
+    },
+    {
+      "id": "b04-register-candidate-mismatch",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "candidateId does not match the immutable proposal content"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "candidateId does not match the immutable proposal content"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "candidateId does not match the immutable proposal content"
+      }
+    },
+    {
+      "id": "b05-register-unknown-field",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "mystery": 1
+      },
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body contains unsupported field \"mystery\""
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body contains unsupported field \"mystery\""
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body contains unsupported field \"mystery\""
+      }
+    },
+    {
+      "id": "b06-register-bad-memory-id",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposal": {
+          "id": "not-a-uuid"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "malformed_identifier",
+        "message": "memory.id must be a valid UUID"
+      },
+      "ts": {
+        "status": 400,
+        "error": "malformed_identifier",
+        "message": "memory.id must be a valid UUID"
+      },
+      "rust": {
+        "status": 400,
+        "error": "malformed_identifier",
+        "message": "memory.id must be a valid UUID"
+      }
+    },
+    {
+      "id": "b07-register-context-range-precedes-ref",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposalContext": {
+          "seqFirst": 8
+        },
+        "externalRef": "opencode://session/ses_x/task/1-2"
+      },
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "proposalContext contains an invalid fingerprint or task range"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "proposalContext contains an invalid fingerprint or task range"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "proposalContext contains an invalid fingerprint or task range"
+      }
+    },
+    {
+      "id": "b08-register-malformed-json",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "body": "{oops",
+      "expect": {
+        "status": 400,
+        "error": "malformed_json",
+        "message": "Malformed JSON request body"
+      },
+      "ts": {
+        "status": 400,
+        "error": "malformed_json",
+        "message": "Malformed JSON request body"
+      },
+      "rust": {
+        "status": 400,
+        "error": "malformed_json",
+        "message": "Malformed JSON request body"
+      }
+    },
+    {
+      "id": "b09-register-empty-json-body",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "body": "",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "proposalContext must be a JSON object"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "proposalContext must be a JSON object"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "proposalContext must be a JSON object"
+      }
+    },
+    {
+      "id": "b10-register-missing-content-type",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": null,
+      "body": "{}",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body must be a JSON object"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body must be a JSON object"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body must be a JSON object"
+      }
+    },
+    {
+      "id": "b11-register-wrong-content-type",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "text/plain",
+      "body": "{}",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body must be a JSON object"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body must be a JSON object"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "body must be a JSON object"
+      }
+    },
+    {
+      "id": "b12-register-bad-charset",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json; charset=klingon",
+      "body": "{}",
+      "expect": {
+        "status": 415,
+        "error": "unsupported_media_type",
+        "message": "Unsupported request encoding"
+      },
+      "ts": {
+        "status": 415,
+        "error": "unsupported_media_type",
+        "message": "Unsupported request encoding"
+      },
+      "rust": {
+        "status": 415,
+        "error": "unsupported_media_type",
+        "message": "Unsupported request encoding"
+      }
+    },
+    {
+      "id": "b13-register-oversized-body",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "body": "REPEAT:A,2_097_153",
+      "expect": {
+        "status": 413,
+        "error": "payload_too_large",
+        "message": "Request body is too large"
+      },
+      "ts": {
+        "status": 413,
+        "error": "payload_too_large",
+        "message": "Request body is too large"
+      },
+      "rust": {
+        "status": 413,
+        "error": "payload_too_large",
+        "message": "Request body is too large"
+      }
+    },
+    {
+      "id": "b14-register-iso-month-name",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposal": {
+          "createdAt": "October 20, 2026",
+          "updatedAt": "October 20, 2026"
+        }
+      },
+      "knownDivergence": "Timestamp acceptance is proven up to the replay comparison: the Rust boundary parses 'October 20, 2026' (see b27-b35 for the dedicated forms). This row reuses b01's identity verbatim with a different createdAt, so the Rust replay comparison reports the value-inequality conflict (409, contract-correct); TS accepts the same boundary path but observes the conflict only after the persisted-row read, which is unreachable with the dead-pool offline guard (500).",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal identity already exists with different content or task binding"
+      }
+    },
+    {
+      "id": "b15-list-pending",
+      "surface": "anon",
+      "method": "GET",
+      "path": "/api/external-session-proposals/ses_demo123",
+      "knownDivergence": "Harness limitation: the PG-backed decisions repo is hard-wired for the list route (httpServer.ts:441-444), so offline the TS runner pins a dead DATABASE_URL and the call becomes 500 'Unexpected failure' at connect time; also nothing was persisted on the TS side because the register path dies at the same repository. Rust lists the pending registration (contract-correct).",
+      "expect": {
+        "status": 200,
+        "arrayLen": 1,
+        "firstSameAsCapture": "b01"
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 200,
+        "arrayLen": 1,
+        "firstSameAsCapture": "b01"
+      }
+    },
+    {
+      "id": "b16-list-invalid-session",
+      "surface": "anon",
+      "method": "GET",
+      "path": "/api/external-session-proposals/nope_",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "sessionId must be an OpenCode session id"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "sessionId must be an OpenCode session id"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "sessionId must be an OpenCode session id"
+      }
+    },
+    {
+      "id": "b17-presented-204",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals/6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2/presented",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"opencode://session/ses_demo123/task/3-7\",\"proposalVersion\":1}",
+      "knownDivergence": "Harness limitation: the decisions repo is hard-wired to the PG-backed createMemoryDecisionRepository (httpServer.ts:441-444), so the presented route is not wireable offline; the TS runner pins a dead DATABASE_URL and the repo-backed mark call becomes 500 'Unexpected failure' at connect time after passing the boundary and candidate identity checks. Rust 204 is contract-correct.",
+      "expect": {
+        "status": 204,
+        "emptyBody": true
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 204,
+        "emptyBody": true
+      }
+    },
+    {
+      "id": "b18-presented-stale-version",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals/6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2/presented",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"opencode://session/ses_demo123/task/3-7\",\"proposalVersion\":2}",
+      "expect": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal is no longer pending at the requested version"
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal is no longer pending at the requested version"
+      }
+    },
+    {
+      "id": "b19-presented-invalid-candidate",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals/not-a-hash/presented",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"opencode://session/ses_demo123/task/3-7\",\"proposalVersion\":1}",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "candidateId must be a SHA-256 proposal identity"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "candidateId must be a SHA-256 proposal identity"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "candidateId must be a SHA-256 proposal identity"
+      }
+    },
+    {
+      "id": "b20-presented-unknown-candidate",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals/abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01/presented",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"opencode://session/ses_demo123/task/3-7\",\"proposalVersion\":1}",
+      "knownDivergence": "TS offline: a structurally valid SHA-256 candidate reaches the PG-backed decisions repo, which is unreachable when pinned to the dead DATABASE_URL (500). Online it would 409 only if a row existed. Rust 409 offline is contract-correct.",
+      "expect": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal is no longer pending at the requested version"
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "proposal is no longer pending at the requested version"
+      }
+    },
+    {
+      "id": "b21-presented-bad-external-ref",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals/abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01/presented",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"\",\"proposalVersion\":1}",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "externalRef must be a non-empty string of at most 2000 characters"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "externalRef must be a non-empty string of at most 2000 characters"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "externalRef must be a non-empty string of at most 2000 characters"
+      }
+    },
+    {
+      "id": "b22-auth-missing-bearer",
+      "surface": "token",
+      "method": "GET",
+      "path": "/api/external-session-proposals/ses_demo123",
+      "securityHeaders": true,
+      "expect": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      },
+      "ts": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      },
+      "rust": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      }
+    },
+    {
+      "id": "b23-auth-wrong-token",
+      "surface": "token",
+      "method": "GET",
+      "path": "/api/external-session-proposals/ses_demo123",
+      "authorization": "Bearer wrong-token",
+      "expect": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      },
+      "ts": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      },
+      "rust": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      }
+    },
+    {
+      "id": "b24-auth-matching-token",
+      "surface": "token",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "authorization": "Bearer atlas-shared-token",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "knownDivergence": "Follows b01 on the token surface post-repair: TS passes the boundary + service and dies at the dead-pool persistence call (500); Rust registers 201 (contract-correct).",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending",
+          "actor": "human"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 201,
+        "fields": {
+          "decision": "pending",
+          "actor": "human"
+        }
+      }
+    },
+    {
+      "id": "b25-auth-lowercase-scheme-unknown-token",
+      "surface": "token",
+      "method": "GET",
+      "path": "/api/external-session-proposals/ses_demo123",
+      "authorization": "bEaReR atlas-shared-token extra-chars",
+      "expect": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      },
+      "ts": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      },
+      "rust": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      }
+    },
+    {
+      "id": "b26-unauth-malformed-body",
+      "surface": "token",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "body": "{oops",
+      "knownDivergence": "Intentional documented deviation: the bearer check precedes body parsing in the Rust transport (401), while the incumbent parses the body first and surfaces the parse error (400 malformed_json). The contract does not mandate precedence; 401-first avoids parsing unauthenticated payloads. TS behavior here is unchanged by the register boundary defect (the parse error fires before the service).",
+      "expect": {
+        "status": 400,
+        "error": "malformed_json",
+        "message": "Malformed JSON request body"
+      },
+      "ts": {
+        "status": 400,
+        "error": "malformed_json",
+        "message": "Malformed JSON request body"
+      },
+      "rust": {
+        "status": 401,
+        "error": "unauthorized",
+        "message": "Authentication is required"
+      }
+    },
+    {
+      "id": "b27-timestamp-date-only",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "4b5917c48b4daedff290668c8138defbbccaa4275f49e8ead8e84c066c38f243",
+        "externalRef": "opencode://session/ses_demo123/task/4-8",
+        "proposalContext": {
+          "taskFingerprint": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e27"
+        },
+        "proposal": {
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/4-8"
+            }
+          ],
+          "createdAt": "2026-10-20",
+          "updatedAt": "2026-10-20"
+        }
+      },
+      "knownDivergence": "Date.parse parses date-only ISO strings (ES spec), and the TS boundary accepts (probed directly through the boundary, then dies at the dead-pool persistence call: 500). The Rust boundary also accepts the form; its row identity keeps the one-pending-per-session-task-root invariant in view, so the accepted timestamp surfaces as the ledger's pending-proposal conflict (409) instead of a 201 on this instance. Timestamp acceptance is proven by the 400-vs-409 split recorded in the rust column; row b14 shows the same pattern.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "another proposal is pending for this OpenCode task"
+      }
+    },
+    {
+      "id": "b28-timestamp-iso-day-rollover",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "91a370002cba41214982eada24f89b6f99386595e566362abebabe242039ddd9",
+        "externalRef": "opencode://session/ses_demo123/task/5-9",
+        "proposalContext": {
+          "taskFingerprint": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e28"
+        },
+        "proposal": {
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/5-9"
+            }
+          ],
+          "createdAt": "2026-02-30",
+          "updatedAt": "2026-02-30"
+        }
+      },
+      "knownDivergence": "The incumbent's Date.parse accepts the calendar-invalid ISO date 2026-02-30 by day rollover (probed through the boundary); the Rust boundary accepts the same bounded forms (month 1..=12, day 1..=31) and stores the value verbatim. Neither computes a date. On the Rust instance the accepted timestamp surfaces as the pending-proposal ledger conflict (409) rather than 201; timestamp acceptance is proven by the 400-vs-409 split in the rust column.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "another proposal is pending for this OpenCode task"
+      }
+    },
+    {
+      "id": "b29-timestamp-month-name-day-32",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposal": {
+          "createdAt": "October 32, 2026",
+          "updatedAt": "October 32, 2026"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      }
+    },
+    {
+      "id": "b30-timestamp-hour-24-midnight",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "8b851ba137d8fbec529739a55396e23af8c6e9a57af8a3004ea2674138cd3aac",
+        "externalRef": "opencode://session/ses_demo123/task/6-10",
+        "proposalContext": {
+          "taskFingerprint": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e30"
+        },
+        "proposal": {
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/6-10"
+            }
+          ],
+          "createdAt": "2026-10-20T24:00:00.000Z",
+          "updatedAt": "2026-10-20T24:00:00.000Z"
+        }
+      },
+      "knownDivergence": "The incumbent accepts the 24:00:00.000Z midnight form through its legacy path (probed through the boundary); the Rust boundary accepts the mirrored form. On the Rust instance the accepted timestamp surfaces as the pending-proposal ledger conflict (409) rather than 201; timestamp acceptance is proven by the 400-vs-409 split in the rust column.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "another proposal is pending for this OpenCode task"
+      }
+    },
+    {
+      "id": "b31-timestamp-zone-no-minutes",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposal": {
+          "createdAt": "2026-10-20T10:00:00+02",
+          "updatedAt": "2026-10-20T10:00:00+02"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      }
+    },
+    {
+      "id": "b32-timestamp-month-name-am-pm",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "120eed5701ce2c2c7b80cc3a0e5df5c5ab9b70b42fd8f60007b354d642c316c4",
+        "externalRef": "opencode://session/ses_demo123/task/7-11",
+        "proposalContext": {
+          "taskFingerprint": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e32"
+        },
+        "proposal": {
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/7-11"
+            }
+          ],
+          "createdAt": "October 20, 2026 10:00 AM",
+          "updatedAt": "October 20, 2026 10:00 AM"
+        }
+      },
+      "knownDivergence": "The legacy am/pm form is accepted by both sides after the repair (TS probed through the boundary then dead-pool 500; Rust accepts in its bounded legacy grammar). On the Rust instance the accepted timestamp surfaces as the pending-proposal ledger conflict (409) rather than 201; timestamp acceptance is proven by the 400-vs-409 split in the rust column.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "another proposal is pending for this OpenCode task"
+      }
+    },
+    {
+      "id": "b33-timestamp-rfc-weekday-gmt",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "fa3124e67d6f3e80bc76a7ae5703919b83203f6f255236a385bc3f27e609e082",
+        "externalRef": "opencode://session/ses_demo123/task/8-12",
+        "proposalContext": {
+          "taskFingerprint": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e33"
+        },
+        "proposal": {
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/8-12"
+            }
+          ],
+          "createdAt": "Mon, 20 Oct 2026 10:00:00 GMT",
+          "updatedAt": "Mon, 20 Oct 2026 10:00:00 GMT"
+        }
+      },
+      "knownDivergence": "Both sides accept the RFC 2822 shaped legacy form (leading weekday+comma token skipped verbatim, GMT zone); TS probed through the boundary then dead-pool 500. On the Rust instance the accepted timestamp surfaces as the pending-proposal ledger conflict (409) rather than 201; timestamp acceptance is proven by the 400-vs-409 split in the rust column.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "another proposal is pending for this OpenCode task"
+      }
+    },
+    {
+      "id": "b34-timestamp-legacy-second-rollover",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "candidateId": "b2eb38eac511df4a703cd7f5bf0dac19406c82b2f20e2cc9a4b6a60d33b61291",
+        "externalRef": "opencode://session/ses_demo123/task/9-13",
+        "proposalContext": {
+          "taskFingerprint": "9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e34"
+        },
+        "proposal": {
+          "sources": [
+            {
+              "id": "0190c0e0-0000-7000-8000-00000000000b",
+              "kind": "external",
+              "role": "primary",
+              "externalRef": "opencode://session/ses_demo123/task/9-13"
+            }
+          ],
+          "createdAt": "October 20, 2026 10:00:70",
+          "updatedAt": "October 20, 2026 10:00:70"
+        }
+      },
+      "knownDivergence": "The incumbent's legacy path rolls over two-digit seconds (60-99 accepted, probed), so the Rust legacy tier accepts any two-digit second in that tier; TS probed through the boundary then dead-pool 500. The ISO tier still ends seconds at 59 on both sides (row b31-era probes). On the Rust instance the accepted timestamp surfaces as the pending-proposal ledger conflict (409) rather than 201; timestamp acceptance is proven by the 400-vs-409 split in the rust column.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 409,
+        "error": "conflict",
+        "message": "another proposal is pending for this OpenCode task"
+      }
+    },
+    {
+      "id": "b35-timestamp-at-delimiter",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposal": {
+          "createdAt": "October 20, 2026@10:00",
+          "updatedAt": "October 20, 2026@10:00"
+        }
+      },
+      "knownDivergence": "Intentional documented subset boundary: the incumbent's legacy sub-parser accepts '@' as a token delimiter (probed: Date.parse accepts 'October 20, 2026@10:00'); the Rust bounded legacy grammar deliberately does not port this scanner quirk (unrestricted pet-parser avoidance) and rejects. Same class: 'October , 2026'-style comma-tangled token soup and internal junk the incumbent tolerates. Both dispositions are recorded, not silently masked.",
+      "expect": {
+        "status": 201,
+        "fields": {
+          "decision": "pending"
+        }
+      },
+      "ts": {
+        "status": 500,
+        "error": "internal_error",
+        "message": "Unexpected failure"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      }
+    },
+    {
+      "id": "b36-timestamp-null-createdat",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "reuseBodyOf": "b01-register-happy",
+      "patchBody": {
+        "proposal": {
+          "createdAt": null,
+          "updatedAt": null
+        }
+      },
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      }
+    },
+    {
+      "id": "b37-timestamp-missing-createdat",
+      "surface": "anon",
+      "method": "POST",
+      "path": "/api/external-session-proposals",
+      "contentType": "application/json",
+      "body": "{\"externalRef\":\"opencode://session/ses_demo123/task/3-7\",\"candidateId\":\"6e236461697f7d7bd26c6d0b0c4a8f86695d7e2dc12f6f5f4d1d9d2617cc38a2\",\"proposal\":{\"id\":\"0190c0e0-0000-7000-8000-000000000001\",\"type\":\"lesson\",\"scope\":\"project\",\"projectId\":\"0190c0e0-0000-7000-8000-00000000000a\",\"featureIds\":[],\"title\":\"Prefer forward-only additive migrations\",\"content\":\"When evolving the Memory Atlas schema, submit only additive changes: new columns with backfilled defaults, new tables, and new indexes. Do not alter or drop existing columns or tables inside the same change; destructive cleanup is planned separately in a later change with rollback documented.\",\"summary\":\"Schema changes add columns and tables without altering or dropping existing ones; destructive cleanup runs later with an explicit plan.\",\"tags\":[\"migrations\",\"database\"],\"importance\":\"medium\",\"confidence\":0.9,\"status\":\"active\",\"origin\":\"ai_extraction\",\"sources\":[{\"id\":\"0190c0e0-0000-7000-8000-00000000000b\",\"kind\":\"external\",\"role\":\"primary\",\"externalRef\":\"opencode://session/ses_demo123/task/3-7\"}]},\"proposalContext\":{\"taskFingerprint\":\"014a2dd47d5ca1559cf6495d3b9c63fe25db2418b36a0299f309a5e0ad05e1d1\",\"seqFirst\":3,\"seqLastExclusive\":7,\"assessmentFingerprint\":\"fd00900d8e13db6c742729bfd3ad2abb316d58754d04dcc9e0b7af1825824caa\",\"assessmentVersion\":1}}",
+      "expect": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "ts": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      },
+      "rust": {
+        "status": 400,
+        "error": "validation_failed",
+        "message": "memory.createdAt must be a valid ISO timestamp"
+      }
+    }
+  ]
+}

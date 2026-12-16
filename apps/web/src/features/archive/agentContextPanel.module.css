@@ -1,0 +1,90 @@
+.panel { display: grid; gap: 0.6rem; }
+
+.headRow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.heading { font-size: 0.78rem; font-weight: 600; }
+.task { font-size: 0.7rem; opacity: 0.7; }
+.muted { margin: 0; font-size: 0.74rem; opacity: 0.75; line-height: 1.45; }
+
+.list { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.5rem; }
+.item {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  background: rgba(0, 0, 0, 0.16);
+}
+.itemHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem; }
+.itemHead strong { font-size: 0.78rem; }
+.rank { font-size: 0.66rem; opacity: 0.6; }
+.summary { margin: 0.3rem 0 0; font-size: 0.75rem; line-height: 1.45; }
+
+/* Currentness is the headline signal: history must never look like guidance. */
+.currency {
+  padding: 0.02rem 0.34rem;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 0.63rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.current { color: #9fe6b4; }
+.historical { color: #cfd8e3; }
+.superseded { color: #ffd79a; }
+.deprecated { color: #d9b3ff; }
+.conflicted { color: #ffb3b3; }
+.uncertain { color: #b9c4d6; }
+
+.block { margin-top: 0.45rem; }
+.block h6 {
+  margin: 0 0 0.2rem;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.65;
+}
+
+.chips { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.chip {
+  padding: 0.02rem 0.34rem;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  font-size: 0.66rem;
+}
+
+.conflict {
+  margin-top: 0.35rem;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid rgba(255, 179, 179, 0.35);
+  border-radius: 6px;
+  background: rgba(255, 120, 120, 0.08);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+.conflict em { display: block; margin-top: 0.25rem; opacity: 0.75; }
+
+.signals { margin: 0; padding-left: 1rem; display: grid; gap: 0.2rem; font-size: 0.72rem; line-height: 1.4; }
+.signals code { font-size: 0.66rem; }
+.source { display: inline-block; margin-right: 0.4rem; font-size: 0.7rem; }
+
+.disclosure summary { cursor: pointer; font-size: 0.74rem; opacity: 0.8; }
+.delivered {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem;
+  max-height: 18rem;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 0.68rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.governance {
+  margin: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.68rem;
+  opacity: 0.65;
+  line-height: 1.45;
+}

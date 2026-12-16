@@ -1,0 +1,120 @@
+.panel {
+  margin-top: 1rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  padding-top: 0.9rem;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.metaLine { margin: 0; font-size: 0.74rem; opacity: 0.6; }
+
+.card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  padding: 0.9rem 1rem;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.rejectedCard { opacity: 0.75; }
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.candidateNo {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  opacity: 0.7;
+}
+
+.approvedBadge { color: #7fe3a8; font-size: 0.8rem; }
+.errorBadge { color: #ff9c9c; font-size: 0.78rem; }
+
+.rejectedBadge,
+.settled {
+  display: inline-block;
+  font-size: 0.76rem;
+  background: rgba(255, 120, 120, 0.12);
+  color: #ff9c9c;
+  border-radius: 99px;
+  padding: 0.08rem 0.55rem;
+}
+.settled { background: none; padding: 0; color: inherit; opacity: 0.75; }
+
+.rejectionList { margin: 0; padding-left: 1.1rem; font-size: 0.78rem; line-height: 1.5; opacity: 0.85; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.6rem;
+}
+
+.field { display: grid; gap: 0.25rem; font-size: 0.74rem; opacity: 0.95; }
+.field > span { text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.6; }
+
+.field input,
+.field select,
+.field textarea,
+.contentDetails textarea {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  color: inherit;
+  padding: 0.42rem 0.6rem;
+  font-size: 0.86rem;
+  font-family: inherit;
+  width: 100%;
+}
+.field input[readonly] { opacity: 0.65; }
+
+.contentDetails summary { cursor: pointer; font-size: 0.76rem; opacity: 0.65; margin-bottom: 0.35rem; }
+.contentDetails textarea { margin-top: 0.35rem; }
+
+.provenance {
+  border: 1px solid rgba(120, 180, 255, 0.25);
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem 0.65rem;
+  font-size: 0.8rem;
+}
+.provenance legend {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.65;
+  padding: 0 0.35rem;
+}
+.provenance ul { margin: 0; padding-left: 1.05rem; display: grid; gap: 0.3rem; line-height: 1.45; }
+.provenance strong.human { color: #a9cdff; }
+.provenance strong.agent { color: #a9efb4; }
+.provenance strong.system { color: #ffce7a; }
+.unresolved { color: #ff9c9c; }
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.actions button {
+  border-radius: 8px;
+  padding: 0.45rem 1.1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  border: none;
+}
+.actions button:disabled { opacity: 0.55; cursor: wait; }
+
+.approve { background: #2f9e63; color: #06130b; }
+.approve:hover:not(:disabled) { background: #37b572; }
+.reject { background: transparent; color: #ff9c9c; border: 1px solid rgba(255, 120, 120, 0.4) !important; }
+
+.origin { margin-left: auto; font-size: 0.72rem; opacity: 0.5; }
+
+.empty { opacity: 0.65; font-size: 0.85rem; margin: 0; }

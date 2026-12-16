@@ -1,0 +1,32 @@
+.form {
+  display: flex;
+  gap: 0.45rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  margin: 0.3rem 0 0;
+  font-size: 0.74rem;
+}
+.field { display: flex; flex-direction: column; gap: 0.15rem; }
+.noteField { flex: 1 1 10rem; }
+.field select,
+.field input {
+  padding: 0.22rem 0.35rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--border, #444c56);
+  background: var(--surface, #1c2127);
+  color: inherit;
+  font-size: 0.74rem;
+}
+.submit {
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--border, #444c56);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.74rem;
+}
+.submit:disabled { opacity: 0.55; cursor: default; }
+.done { opacity: 0.75; font-size: 0.74rem; margin: 0.2rem 0 0; }
+.status { opacity: 0.75; }
+.error { opacity: 0.85; }

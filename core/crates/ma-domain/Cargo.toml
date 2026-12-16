@@ -1,0 +1,16 @@
+[package]
+name = "ma-domain"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+
+# src/* is a byte-exact copy of rust/crates/proposal-domain/src/* (Step 6B
+# reference crate). The reference stays unmodified and frozen; its README's
+# two unresolved contracts (candidateId lineage mapping, canonical content
+# hash) remain unresolved here as well.
+# Clippy findings inherent to the copied source are suppressed centrally in
+# the workspace manifest so this file's source stays byte-identical.
+[dependencies]
+
+[lints]
+workspace = true

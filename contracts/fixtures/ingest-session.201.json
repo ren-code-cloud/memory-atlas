@@ -1,0 +1,41 @@
+{
+  "session": {
+    "id": "0190c0e0-0000-7000-8000-000000000002",
+    "projectId": "0190c0e0-0000-7000-8000-00000000000a",
+    "title": "Parity fixture: additive migration policy",
+    "kind": "coding_agent",
+    "startedAt": "2026-10-20T09:00:00.000Z",
+    "endedAt": "2026-10-20T09:25:00.000Z",
+    "understandingStatus": "pending",
+    "originTool": "opencode"
+  },
+  "records": [
+    {
+      "id": "0190c0e0-0000-7000-8000-000000000011",
+      "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+      "sequence": 0,
+      "kind": "message",
+      "author": "human",
+      "content": "The migration broke stale deployments again. Can we agree on a rule?",
+      "occurredAt": "2026-10-20T09:01:00.000Z"
+    },
+    {
+      "id": "0190c0e0-0000-7000-8000-000000000012",
+      "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+      "sequence": 1,
+      "kind": "message",
+      "author": "agent",
+      "content": "Proposal: forward-only additive migrations. Destructive cleanup becomes a separate planned change.",
+      "occurredAt": "2026-10-20T09:02:00.000Z"
+    },
+    {
+      "id": "0190c0e0-0000-7000-8000-000000000013",
+      "sessionId": "0190c0e0-0000-7000-8000-000000000002",
+      "sequence": 2,
+      "kind": "work_event",
+      "author": "system",
+      "content": "migration contract acknowledged",
+      "occurredAt": "2026-10-20T09:03:00.000Z"
+    }
+  ]
+}

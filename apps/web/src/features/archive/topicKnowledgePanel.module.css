@@ -1,0 +1,26 @@
+.panel {
+  border: 1px solid rgba(140, 170, 255, 0.28);
+  border-radius: 7px;
+  padding: 0.55rem 0.65rem;
+  background: rgba(0, 0, 0, 0.12);
+}
+.panel > summary { cursor: pointer; font-size: 0.78rem; opacity: 0.82; }
+.meta { display: flex; flex-wrap: wrap; gap: 0.35rem 0.8rem; margin: 0.55rem 0; font-size: 0.68rem; opacity: 0.68; }
+.structure { display: grid; gap: 0.65rem; max-height: 28rem; overflow-y: auto; padding: 0.3rem; }
+.section h5 { margin: 0 0 0.25rem; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.68; }
+.section ul { margin: 0; padding-left: 1rem; display: grid; gap: 0.3rem; font-size: 0.76rem; line-height: 1.45; }
+.status { display: inline-block; margin-right: 0.35rem; padding: 0.04rem 0.35rem; border-radius: 99px; font-size: 0.62rem; text-transform: uppercase; background: rgba(140, 170, 255, 0.14); }
+.fact { color: #7fe3a8; }
+.inference { color: #ffd76a; }
+.unknown { color: #ff9c9c; }
+.rationale, .evidence { display: block; margin-top: 0.15rem; font-size: 0.66rem; opacity: 0.68; }
+.disclosure { margin-top: 0.5rem; }
+.disclosure > summary { cursor: pointer; font-size: 0.74rem; opacity: 0.75; }
+.disclosure textarea { width: 100%; margin-top: 0.4rem; }
+.document { max-height: 24rem; overflow-y: auto; margin-top: 0.4rem; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; padding: 0.55rem; }
+.sources { margin: 0.45rem 0 0; padding-left: 1rem; display: grid; gap: 0.25rem; font-size: 0.7rem; }
+.sources code { font-size: 0.66rem; }
+.provenance { display: grid; gap: 0.25rem; margin: 0.45rem 0 0; font-size: 0.68rem; }
+.provenance div { display: flex; gap: 0.3rem; }
+.provenance dt { text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.6; }
+.provenance dd { margin: 0; }

@@ -1,0 +1,4 @@
+{
+  "error": "illegal_transition",
+  "message": "Transition archived -> invalidated is not defined by the lifecycle policy"
+}

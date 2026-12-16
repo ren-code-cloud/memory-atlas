@@ -1,0 +1,29 @@
+.markdown { font-size: 0.82rem; line-height: 1.5; }
+.h1 { font-size: 1rem; margin: 0.6rem 0 0.3rem; }
+.h2 { font-size: 0.9rem; margin: 0.55rem 0 0.25rem; }
+.h3 { font-size: 0.84rem; margin: 0.45rem 0 0.2rem; }
+.h4, .h5, .h6 { font-size: 0.8rem; margin: 0.4rem 0 0.2rem; }
+.paragraph { margin: 0.25rem 0; }
+.list { margin: 0.25rem 0 0.25rem 1.1rem; }
+.code {
+  font-family: monospace;
+  font-size: 0.76rem;
+  background: rgba(128, 128, 128, 0.14);
+  padding: 0.05rem 0.3rem;
+  border-radius: 0.2rem;
+}
+.codeBlock {
+  background: rgba(128, 128, 128, 0.1);
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.3rem;
+  overflow-x: auto;
+  font-size: 0.74rem;
+  margin: 0.3rem 0;
+}
+.quote {
+  border-left: 2px solid var(--border, #444c56);
+  padding-left: 0.55rem;
+  margin: 0.3rem 0;
+  opacity: 0.9;
+}
+.rule { border: none; border-top: 1px solid var(--border, #444c56); margin: 0.5rem 0; }

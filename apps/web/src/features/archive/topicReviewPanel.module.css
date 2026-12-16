@@ -1,0 +1,246 @@
+.section {
+  margin-top: 0.9rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  padding-top: 0.9rem;
+  display: grid;
+  gap: 0.8rem;
+}
+
+.actionBar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.understandButton {
+  padding: 0.42rem 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(140, 170, 255, 0.45);
+  background: rgba(120, 150, 255, 0.12);
+  color: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.understandButton:hover:not(:disabled) {
+  background: rgba(120, 150, 255, 0.22);
+}
+
+.understandButton:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.hint { margin: 0; font-size: 0.74rem; opacity: 0.6; max-width: 46ch; }
+
+.loading { margin: 0; font-size: 0.84rem; opacity: 0.85; }
+
+.metaLine { margin: 0; font-size: 0.74rem; opacity: 0.6; }
+
+.reviewArea {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  padding: 0.95rem 1.05rem;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.rejectedCard { opacity: 0.75; }
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.topicNo {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  opacity: 0.65;
+}
+
+.approvedBadge { color: #7fe3a8; font-size: 0.8rem; }
+.errorBadge { color: #ff9c9c; font-size: 0.78rem; }
+
+.badge,
+.rejectedBadge,
+.settled {
+  display: inline-block;
+  font-size: 0.76rem;
+  background: rgba(255, 120, 120, 0.12);
+  color: #ff9c9c;
+  border-radius: 99px;
+  padding: 0.08rem 0.55rem;
+}
+.settled { background: none; padding: 0; color: inherit; opacity: 0.75; }
+
+.rejectionList { margin: 0; padding-left: 1.1rem; font-size: 0.78rem; line-height: 1.5; opacity: 0.85; }
+
+.titleField { display: grid; gap: 0.2rem; }
+.titleField > span { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.6; }
+.topicTitle { width: 100%; font-size: 0.98rem; font-weight: 620; }
+
+.confidence { margin: -0.3rem 0 0; font-size: 0.74rem; opacity: 0.62; }
+.confidenceNote { opacity: 0.85; }
+
+.qualification {
+  margin: 0.55rem 0 0;
+  padding: 0.5rem 0.65rem;
+  border-left: 2px solid var(--accent, #6c7a89);
+  background: rgba(108, 122, 137, 0.08);
+  font-size: 0.74rem;
+}
+.qualificationPositive { border-left-color: #4c9a6f; }
+.qualificationNegative { border-left-color: #a06a5a; background: rgba(160, 106, 90, 0.08); }
+.qualificationReview { border-left-color: #b08d57; }
+.qualificationLabel { margin: 0 0 0.2rem; font-weight: 600; }
+.qualificationNote { opacity: 0.7; font-weight: 400; }
+.qualificationWhy { margin: 0.15rem 0 0; opacity: 0.85; }
+
+.artifactMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  margin: 0.1rem 0 0.2rem;
+  font-size: 0.68rem;
+  opacity: 0.7;
+}
+.artifactMeta div { display: flex; gap: 0.25rem; }
+.artifactMeta dt { text-transform: uppercase; letter-spacing: 0.05em; }
+.artifactMeta dd { margin: 0; }
+.artifactMeta code { font-size: 0.68rem; }
+
+.block { display: grid; gap: 0.25rem; }
+
+
+.blockLabel {
+  margin: 0;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.55;
+}
+
+.whyText { margin: 0; font-size: 0.86rem; line-height: 1.5; }
+
+.contentDetails summary { cursor: pointer; font-size: 0.78rem; opacity: 0.7; }
+.contentDetails textarea { width: 100%; margin-top: 0.4rem; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.6rem;
+}
+
+.field { display: grid; gap: 0.25rem; font-size: 0.74rem; }
+.field > span { text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.6; }
+.field select,
+.field input {
+  width: 100%;
+}
+
+.evidence {
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  margin: 0;
+  min-width: 0;
+}
+
+.evidence legend {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.55;
+  padding: 0 0.3rem;
+}
+
+.evidenceRange { margin: 0 0 0.35rem; font-size: 0.78rem; opacity: 0.85; }
+
+.evidence details summary { cursor: pointer; font-size: 0.78rem; opacity: 0.7; }
+
+.evidenceList {
+  margin: 0.45rem 0 0;
+  padding-left: 1.05rem;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.79rem;
+  line-height: 1.45;
+  opacity: 0.9;
+}
+
+.unresolved { opacity: 0.6; font-style: italic; }
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.rejectButton,
+.approveButton,
+.retryButton {
+  padding: 0.36rem 0.95rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rejectButton {
+  border: 1px solid rgba(255, 130, 130, 0.4);
+  background: rgba(255, 120, 120, 0.08);
+  color: inherit;
+}
+.approveButton {
+  border: 1px solid rgba(127, 227, 168, 0.5);
+  background: rgba(127, 227, 168, 0.12);
+  color: inherit;
+}
+.retryButton {
+  border: 1px solid rgba(140, 170, 255, 0.45);
+  background: rgba(120, 150, 255, 0.12);
+  color: inherit;
+}
+
+.rejectButton:hover:not(:disabled) { background: rgba(255, 120, 120, 0.18); }
+.approveButton:hover:not(:disabled) { background: rgba(127, 227, 168, 0.22); }
+.retryButton:hover:not(:disabled) { background: rgba(120, 150, 255, 0.22); }
+
+.rejectButton:disabled,
+.approveButton:disabled { opacity: 0.55; cursor: progress; }
+
+.originNote { font-size: 0.72rem; opacity: 0.55; }
+
+.emptyResult, .failure {
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.emptyTitle, .failureTitle { margin: 0 0 0.2rem; font-size: 0.88rem; font-weight: 600; }
+.failureTitle { color: #ff9c9c; }
+
+.emptyHint, .failureDetail { margin: 0; font-size: 0.8rem; opacity: 0.75; }
+
+.qualificationContradiction { border-left-color: #c25b4a; background: rgba(194, 91, 74, 0.12); }
+
+.decisionLabel { font-size: 0.74rem; opacity: 0.7; }
+.actionButtons { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.deferButton { padding: 0.28rem 0.7rem; border-radius: 0.3rem; border: 1px solid var(--border, #444c56); background: transparent; color: inherit; cursor: pointer; font-size: 0.76rem; }
+.relationshipRow { margin-top: 0.5rem; padding-top: 0.4rem; border-top: 1px solid rgba(255,255,255,0.06); }
+
+.documentView { border: 1px solid var(--border, #444c56); border-radius: 0.3rem; padding: 0.55rem 0.7rem; margin: 0.3rem 0; max-height: 30rem; overflow-y: auto; background: rgba(128,128,128,0.05); }
