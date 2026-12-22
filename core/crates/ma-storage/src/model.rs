@@ -139,8 +139,7 @@ pub fn canonical_content_hash(
         "workspaceId".to_owned(),
         serde_json::Value::String(workspace_id.to_owned()),
     );
-    let encoded = serde_json::to_string(&serde_json::Value::Object(map))
-        .unwrap_or_default();
+    let encoded = serde_json::to_string(&serde_json::Value::Object(map)).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(encoded.as_bytes());
     hasher

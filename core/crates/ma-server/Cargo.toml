@@ -17,9 +17,12 @@ tokio = { workspace = true }
 url = { workspace = true }
 reqwest = { workspace = true }
 ma-application = { path = "../ma-application" }
+ma-identity = { path = "../ma-identity" }
+sha2 = { workspace = true }
 ma-persistence = { path = "../ma-persistence" }
 
 [dev-dependencies]
+rusqlite.workspace = true
 tokio = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 sha2 = { workspace = true }

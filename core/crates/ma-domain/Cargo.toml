@@ -4,12 +4,14 @@ version = "0.1.0"
 publish = false
 edition.workspace = true
 
-# src/* is a byte-exact copy of rust/crates/proposal-domain/src/* (Step 6B
-# reference crate). The reference stays unmodified and frozen; its README's
-# two unresolved contracts (candidateId lineage mapping, canonical content
-# hash) remain unresolved here as well.
-# Clippy findings inherent to the copied source are suppressed centrally in
-# the workspace manifest so this file's source stays byte-identical.
+# src/* follows rust/crates/proposal-domain/src/* (Step 6B reference crate)
+# with recorded divergences. By explicit human decision in MA-IMP-02 (S17),
+# the trusted approval boundary and authorization evidence code moved out of
+# ma-domain, and plan_decision takes only a DecisionRequest. The reference
+# stays unmodified and frozen; its README's two unresolved contracts
+# (candidateId lineage mapping, canonical content hash) remain unresolved
+# here as well. Clippy findings inherent to the copied source are suppressed
+# centrally in the workspace manifest.
 [dependencies]
 
 [lints]

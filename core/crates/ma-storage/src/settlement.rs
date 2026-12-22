@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ma_identity::{DecisionActionKind, VerifiedDecision};
+
 use crate::error::StorageError;
 use crate::ids::{new_uuid7, validate_id};
 use crate::markdown::{atomic_write_path, serialize, sync_dir, MarkdownRepository};
@@ -9,7 +11,8 @@ use crate::model::{
     Provenance, Relationship, Scope, HASH_ALGORITHM, SCHEMA_VERSION,
 };
 use crate::operational::{
-    NewAudit, NewDecision, NewSettlementOp, OperationalStore, RegistryUpsert, SettlementOpRow,
+    IndexJobRow, NewAudit, NewDecision, NewSettlementOp, OperationalStore, RegistryUpsert,
+    SettlementOpRow,
 };
 
 /// Default expected approval audience when none is configured explicitly.
@@ -19,17 +22,6 @@ pub const DEFAULT_AUDIENCE: &str = "memory-atlas-approval";
 /// here never fail canonical settlement.
 pub trait IndexSink: Send + Sync {
     fn index_memory(&self, record: &MemoryRecord) -> Result<(), String>;
-}
-
-/// Decision evidence already minted by the trusted verifier path
-/// (`ma-domain`). This crate only consumes it; it never mints it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VerifiedDecision {
-    pub principal_id: String,
-    pub presentation_id: String,
-    pub challenge_id: String,
-    pub audience: String,
-    pub idempotency_key: String,
 }
 
 /// Settlement state machine. Only forward transitions are allowed, except
@@ -136,6 +128,111 @@ struct AdvanceContext {
     decision: VerifiedDecision,
 }
 
+/// Why a memory is not eligible to be sent to the index sink.
+///
+/// Reasons are static or identifier-free so a job record never carries memory
+/// bodies, credentials or secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IndexIneligibility {
+    MissingRegistry,
+    RegistryNotActive(String),
+    UnsupportedLifecycle(String),
+    RegistryContentHashMismatch,
+    BindingMismatch,
+    MissingSettlement,
+    AmbiguousSettlement,
+    UnresolvedSettlement(String),
+    CanonicalUnreadable,
+    StoreUnavailable,
+}
+
+impl IndexIneligibility {
+    pub(crate) fn reason(&self) -> String {
+        match self {
+            Self::MissingRegistry => "index ineligible: registry row missing".to_owned(),
+            Self::RegistryNotActive(state) => {
+                format!("index ineligible: registry state {state:?}")
+            }
+            Self::UnsupportedLifecycle(lifecycle) => {
+                format!("index ineligible: lifecycle {lifecycle:?}")
+            }
+            Self::RegistryContentHashMismatch => {
+                "index ineligible: registry content hash mismatch".to_owned()
+            }
+            Self::BindingMismatch => {
+                "index ineligible: memory identity or scope binding mismatch".to_owned()
+            }
+            Self::MissingSettlement => "index ineligible: settlement operation missing".to_owned(),
+            Self::AmbiguousSettlement => {
+                "index ineligible: multiple settlement operations".to_owned()
+            }
+            Self::UnresolvedSettlement(state) => {
+                format!("index ineligible: settlement state {state:?}")
+            }
+            Self::CanonicalUnreadable => "index ineligible: canonical memory unreadable".to_owned(),
+            Self::StoreUnavailable => "index ineligible: operational store unavailable".to_owned(),
+        }
+    }
+}
+
+/// Plain decision fields used by authorization-sensitive validation.
+///
+/// This is not a capability. It exists so settlement branches can be
+/// validated and tested without constructing or forging a trusted
+/// [`VerifiedDecision`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DecisionFacts {
+    pub(crate) proposal_id: String,
+    pub(crate) version: i64,
+    pub(crate) content_hash: String,
+    pub(crate) idempotency_key: String,
+    pub(crate) principal_id: String,
+    pub(crate) presentation_id: String,
+    pub(crate) challenge_id: String,
+    pub(crate) audience: String,
+    pub(crate) action: DecisionActionKind,
+}
+
+impl DecisionFacts {
+    pub(crate) fn from_verified(decision: &VerifiedDecision) -> Self {
+        Self {
+            proposal_id: decision.proposal_id().as_str().to_owned(),
+            version: decision.version().get() as i64,
+            content_hash: decision.content_hash().as_str().to_owned(),
+            idempotency_key: decision.idempotency_key().as_str().to_owned(),
+            principal_id: decision.principal_id().as_str().to_owned(),
+            presentation_id: decision.presentation_id().as_str().to_owned(),
+            challenge_id: decision.challenge_id().as_str().to_owned(),
+            audience: decision.audience().to_owned(),
+            action: decision.action_kind(),
+        }
+    }
+}
+
+/// The exact action an entry point requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RequiredAction {
+    Approve,
+    Reject,
+}
+
+impl RequiredAction {
+    fn accepts(self, action: DecisionActionKind) -> bool {
+        matches!(
+            (self, action),
+            (Self::Approve, DecisionActionKind::Approve)
+                | (Self::Reject, DecisionActionKind::Reject)
+        )
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Approve => "approval",
+            Self::Reject => "rejection",
+        }
+    }
+}
+
 /// Cross-media settlement coordinator.
 ///
 /// A proposal approval spans Markdown files and SQLite, which cannot commit
@@ -163,7 +260,7 @@ impl Coordinator {
         Self::new_with_audience(repo_root, store_path, index, DEFAULT_AUDIENCE)
     }
 
-    pub fn new_with_audience(
+    fn new_with_audience(
         repo_root: impl AsRef<Path>,
         store_path: impl AsRef<Path>,
         index: Arc<dyn IndexSink>,
@@ -182,23 +279,25 @@ impl Coordinator {
         })
     }
 
-    pub fn with_fail_point(mut self, fail_point: FailPoint) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_fail_point(mut self, fail_point: FailPoint) -> Self {
         self.fail_point = Some(fail_point);
         self
     }
 
-    pub fn set_fail_point(&mut self, fail_point: Option<FailPoint>) {
+    #[cfg(test)]
+    pub(crate) fn set_fail_point(&mut self, fail_point: Option<FailPoint>) {
         self.fail_point = fail_point;
     }
 
+    /// Read access to the operational store. Every mutation method on the
+    /// store is crate-private, so this handle cannot write.
     pub fn store(&self) -> &OperationalStore {
         &self.store
     }
 
-    pub fn store_mut(&mut self) -> &mut OperationalStore {
-        &mut self.store
-    }
-
+    /// Read access to the Markdown repository. Direct mutation methods are
+    /// crate-private, so this handle cannot publish canonical files.
     pub fn repo(&self) -> &MarkdownRepository {
         &self.repo
     }
@@ -247,7 +346,17 @@ impl Coordinator {
         &mut self,
         input: SettleApproval,
     ) -> Result<SettleOutcome, StorageError> {
-        // (a) Idempotency: an existing op for this key resumes, never forks.
+        let facts = DecisionFacts::from_verified(&input.decision);
+        self.validate_settlement_input(
+            &facts,
+            &input.proposal_id,
+            input.expected_version,
+            &input.expected_content_hash,
+            &input.idempotency_key,
+            RequiredAction::Approve,
+        )?;
+        // (a) Idempotency: an existing op for this key resumes, never forks,
+        // and only with the same authorized decision context.
         if let Some(op) = self.store.get_op_by_idempotency(&input.idempotency_key)? {
             if op.proposal_id != input.proposal_id {
                 return Err(StorageError::SettlementConflict(format!(
@@ -255,8 +364,10 @@ impl Coordinator {
                     input.idempotency_key, op.proposal_id
                 )));
             }
+            self.validate_decision_against_op(&facts, &op)?;
             let memory_id = op.memory_id.clone();
             let ctx = self.build_context(&input, &memory_id)?;
+            self.validate_context_against_op(&ctx.record, &op)?;
             return self.advance_op(&op.op_id.clone(), Some(ctx));
         }
 
@@ -294,12 +405,11 @@ impl Coordinator {
                 "proposal workspace/project do not match the new memory".to_owned(),
             ));
         }
-        if input.decision.principal_id == proposal.proposer_principal {
+        if input.decision.principal_id().as_str() == proposal.proposer_principal.as_str() {
             return Err(StorageError::SettlementConflict(
                 "self-approval is forbidden".to_owned(),
             ));
         }
-        self.validate_decision(&input.decision)?;
         let computed = crate::model::canonical_content_hash(
             &input.new_memory.title,
             &input.new_memory.summary,
@@ -327,17 +437,30 @@ impl Coordinator {
     }
 
     pub fn settle_reject(&mut self, input: SettleReject) -> Result<SettleOutcome, StorageError> {
-        let decision_key = if input.decision.idempotency_key.is_empty() {
-            input.idempotency_key.clone()
-        } else {
-            input.decision.idempotency_key.clone()
-        };
+        let facts = DecisionFacts::from_verified(&input.decision);
+        self.validate_settlement_input(
+            &facts,
+            &input.proposal_id,
+            input.expected_version,
+            &input.expected_content_hash,
+            &input.idempotency_key,
+            RequiredAction::Reject,
+        )?;
+        let decision_key = facts.idempotency_key.clone();
         if let Some(existing) = self.store.get_decision_by_idempotency(&decision_key)? {
-            if existing.proposal_id != input.proposal_id {
-                return Err(StorageError::SettlementConflict(format!(
-                    "decision idempotency key {} already used for proposal {}",
-                    decision_key, existing.proposal_id
-                )));
+            if existing.proposal_id != input.proposal_id
+                || existing.principal_id != input.decision.principal_id().as_str()
+                || existing.presentation_id != input.decision.presentation_id().as_str()
+                || existing.challenge_id != input.decision.challenge_id().as_str()
+                || existing.audience != input.decision.audience()
+                || existing.proposal_version != input.expected_version
+                || existing.content_hash != input.expected_content_hash
+                || existing.action != "reject"
+            {
+                return Err(StorageError::SettlementConflict(
+                    "idempotency key already used with a different authorization context"
+                        .to_owned(),
+                ));
             }
             return Ok(SettleOutcome {
                 memory_id: None,
@@ -368,22 +491,21 @@ impl Coordinator {
                 proposal.content_hash, input.expected_content_hash
             )));
         }
-        if input.decision.principal_id == proposal.proposer_principal {
+        if input.decision.principal_id().as_str() == proposal.proposer_principal.as_str() {
             return Err(StorageError::SettlementConflict(
                 "self-approval is forbidden".to_owned(),
             ));
         }
-        self.validate_decision(&input.decision)?;
         let now = now_rfc3339();
         let decision = NewDecision {
             decision_id: new_uuid7(),
             proposal_id: input.proposal_id.clone(),
             idempotency_key: decision_key.clone(),
             action: "reject".to_owned(),
-            principal_id: input.decision.principal_id.clone(),
-            presentation_id: input.decision.presentation_id.clone(),
-            challenge_id: input.decision.challenge_id.clone(),
-            audience: input.decision.audience.clone(),
+            principal_id: input.decision.principal_id().as_str().to_owned(),
+            presentation_id: input.decision.presentation_id().as_str().to_owned(),
+            challenge_id: input.decision.challenge_id().as_str().to_owned(),
+            audience: input.decision.audience().to_owned(),
             proposal_version: proposal.proposal_version,
             content_hash: proposal.content_hash.clone(),
             resulting_memory_id: None,
@@ -394,11 +516,11 @@ impl Coordinator {
             occurred_at: now.clone(),
             event_type: "decision.rejected".to_owned(),
             request_id: decision_key.clone(),
-            user_id: input.decision.principal_id.clone(),
+            user_id: input.decision.principal_id().as_str().to_owned(),
             integration_id: Some(proposal.proposer_integration_id.clone()),
             workspace_id: proposal.workspace_id.clone(),
             proposal_id: Some(input.proposal_id.clone()),
-            principal_id: Some(input.decision.principal_id.clone()),
+            principal_id: Some(input.decision.principal_id().as_str().to_owned()),
             result: "success".to_owned(),
             details: None,
         };
@@ -413,58 +535,191 @@ impl Coordinator {
 
     /// Retry pending and failed index jobs. Failures here never fail
     /// canonical reads; they are recorded on the job.
+    ///
+    /// Every job passes the same eligibility function as immediate indexing.
+    /// A job that is not eligible is never sent to the sink and never marked
+    /// done.
     pub fn sync_index_jobs(&mut self) -> Result<usize, StorageError> {
         let jobs = self.store.pending_index_jobs(100)?;
         let mut attempted = 0usize;
         for job in jobs {
             attempted += 1;
-            let now = now_rfc3339();
-            let record = match self.store.get_registry(&job.memory_id)? {
-                Some(row) => match self.repo.read(
-                    &row.workspace_id,
-                    row.project_id.as_deref(),
-                    &job.memory_id,
-                ) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        self.store
-                            .mark_index_failed(&job.job_id, &e.to_string(), &now)?;
-                        continue;
-                    }
-                },
-                None => {
-                    self.store.mark_index_failed(
-                        &job.job_id,
-                        "registry row missing",
-                        &now,
-                    )?;
-                    continue;
-                }
-            };
-            match self.index.index_memory(&record) {
-                Ok(()) => self.store.mark_index_done(&job.job_id, &now)?,
-                Err(e) => self.store.mark_index_failed(&job.job_id, &e, &now)?,
-            }
+            self.sync_one_index_job(&job)?;
         }
         Ok(attempted)
     }
 
+    fn sync_one_index_job(&mut self, job: &IndexJobRow) -> Result<(), StorageError> {
+        let now = now_rfc3339();
+        match self.eligible_record_for_indexing(&job.memory_id, &job.content_hash) {
+            Ok(record) => match self.index.index_memory(&record) {
+                Ok(()) => self.store.mark_index_done(&job.job_id, &now)?,
+                Err(_) => self.store.mark_index_failed(
+                    &job.job_id,
+                    "index sink execution failed",
+                    &now,
+                )?,
+            },
+            Err(reason) => {
+                self.store
+                    .mark_index_failed(&job.job_id, &reason.reason(), &now)?;
+            }
+        }
+        Ok(())
+    }
+
     // -- internals ---------------------------------------------------------------
 
-    fn validate_decision(&self, decision: &VerifiedDecision) -> Result<(), StorageError> {
-        if decision.principal_id.is_empty()
-            || decision.presentation_id.is_empty()
-            || decision.challenge_id.is_empty()
+    /// Loads one canonical memory only when it is eligible for indexing.
+    ///
+    /// This is the single eligibility gate for immediate and retry indexing.
+    /// It establishes registry activation, lifecycle, exact memory identity,
+    /// workspace, project and scope bindings, the associated settlement, and
+    /// agreement between the job's expected hash, the registry hash and the
+    /// recomputed canonical hash. The returned record is the exact validated
+    /// record that may be passed to the sink.
+    pub(crate) fn eligible_record_for_indexing(
+        &self,
+        memory_id: &str,
+        expected_content_hash: &str,
+    ) -> Result<MemoryRecord, IndexIneligibility> {
+        let registry = self
+            .store
+            .get_registry(memory_id)
+            .map_err(|_| IndexIneligibility::StoreUnavailable)?
+            .ok_or(IndexIneligibility::MissingRegistry)?;
+        if registry.memory_id != memory_id {
+            return Err(IndexIneligibility::BindingMismatch);
+        }
+        if registry.state != "active" {
+            return Err(IndexIneligibility::RegistryNotActive(registry.state));
+        }
+        if registry.lifecycle != "active" {
+            return Err(IndexIneligibility::UnsupportedLifecycle(registry.lifecycle));
+        }
+        if registry.content_hash != expected_content_hash {
+            return Err(IndexIneligibility::RegistryContentHashMismatch);
+        }
+
+        let ops = self
+            .store
+            .list_ops_for_memory(memory_id)
+            .map_err(|_| IndexIneligibility::StoreUnavailable)?;
+        let op = match ops.len() {
+            0 => return Err(IndexIneligibility::MissingSettlement),
+            1 => &ops[0],
+            _ => return Err(IndexIneligibility::AmbiguousSettlement),
+        };
+        if op.memory_id != memory_id || op.content_hash != expected_content_hash {
+            return Err(IndexIneligibility::BindingMismatch);
+        }
+        if let Some(proposal_id) = &registry.proposal_id {
+            if op.proposal_id != *proposal_id {
+                return Err(IndexIneligibility::BindingMismatch);
+            }
+        }
+        if op.state != "settled" {
+            return Err(IndexIneligibility::UnresolvedSettlement(op.state.clone()));
+        }
+        let decision_key = op.decision_idempotency_key.as_deref().ok_or_else(|| {
+            IndexIneligibility::UnresolvedSettlement("no decision key".to_owned())
+        })?;
+        let decision = self
+            .store
+            .get_decision_by_idempotency(decision_key)
+            .map_err(|_| IndexIneligibility::StoreUnavailable)?
+            .ok_or_else(|| {
+                IndexIneligibility::UnresolvedSettlement("committed decision missing".to_owned())
+            })?;
+        if decision.proposal_id != op.proposal_id
+            || decision.content_hash != expected_content_hash
+            || decision.resulting_memory_id.as_deref() != Some(memory_id)
         {
-            return Err(StorageError::SettlementConflict(
-                "decision is missing principal, presentation, or challenge".to_owned(),
+            return Err(IndexIneligibility::BindingMismatch);
+        }
+
+        let record = self
+            .repo
+            .read(
+                &registry.workspace_id,
+                registry.project_id.as_deref(),
+                memory_id,
+            )
+            .map_err(|_| IndexIneligibility::CanonicalUnreadable)?;
+        if record.frontmatter.memory_id != memory_id
+            || record.frontmatter.workspace_id != registry.workspace_id
+            || record.frontmatter.project_id != registry.project_id
+            || record.frontmatter.scope.as_str() != registry.scope
+        {
+            return Err(IndexIneligibility::BindingMismatch);
+        }
+        if record.frontmatter.lifecycle != Lifecycle::Active {
+            return Err(IndexIneligibility::UnsupportedLifecycle(format!(
+                "{:?}",
+                record.frontmatter.lifecycle
+            )));
+        }
+        let computed = computed_hash(&record);
+        if computed != expected_content_hash
+            || record.frontmatter.content_hash != expected_content_hash
+        {
+            return Err(IndexIneligibility::BindingMismatch);
+        }
+        Ok(record)
+    }
+
+    /// Validates every binding that is available before any branch can
+    /// return success, resume an operation or mutate state.
+    pub(crate) fn validate_settlement_input(
+        &self,
+        facts: &DecisionFacts,
+        proposal_id: &str,
+        expected_version: i64,
+        expected_content_hash: &str,
+        idempotency_key: &str,
+        required: RequiredAction,
+    ) -> Result<(), StorageError> {
+        if !required.accepts(facts.action) {
+            return Err(settlement_conflict(format!(
+                "{} settlement requires a matching {} decision, got {:?}",
+                required.label(),
+                required.label(),
+                facts.action
+            )));
+        }
+        if facts.proposal_id != proposal_id {
+            return Err(settlement_conflict(
+                "decision proposal does not match the settlement request",
             ));
         }
-        if decision.audience.is_empty() || decision.audience != self.expected_audience {
-            return Err(StorageError::SettlementConflict(format!(
+        if facts.version != expected_version {
+            return Err(settlement_conflict(
+                "decision version does not match the settlement request",
+            ));
+        }
+        if facts.content_hash != expected_content_hash {
+            return Err(settlement_conflict(
+                "decision content hash does not match the settlement request",
+            ));
+        }
+        if facts.idempotency_key != idempotency_key {
+            return Err(settlement_conflict(
+                "decision idempotency key does not match the settlement request",
+            ));
+        }
+        if facts.audience != self.expected_audience {
+            return Err(settlement_conflict(format!(
                 "decision audience {:?} does not match expected {:?}",
-                decision.audience, self.expected_audience
+                facts.audience, self.expected_audience
             )));
+        }
+        if facts.principal_id.is_empty()
+            || facts.presentation_id.is_empty()
+            || facts.challenge_id.is_empty()
+        {
+            return Err(settlement_conflict(
+                "decision is missing principal, presentation, or challenge",
+            ));
         }
         Ok(())
     }
@@ -499,7 +754,7 @@ impl Coordinator {
                 hash_algorithm: HASH_ALGORITHM.to_owned(),
                 provenance: Provenance {
                     proposal_id: input.proposal_id.clone(),
-                    decided_by: input.decision.principal_id.clone(),
+                    decided_by: input.decision.principal_id().as_str().to_owned(),
                     decided_at: now,
                     source_session_ref: input.new_memory.provenance_source_session_ref.clone(),
                     source_refs: input.new_memory.provenance_source_refs.clone(),
@@ -541,14 +796,14 @@ impl Coordinator {
             canonical_ref: Some(canonical.to_string_lossy().into_owned()),
             content_hash: ctx.record.frontmatter.content_hash.clone(),
             created_at: now.to_owned(),
-            decision_principal_id: Some(ctx.decision.principal_id.clone()),
-            presentation_id: Some(ctx.decision.presentation_id.clone()),
-            challenge_id: Some(ctx.decision.challenge_id.clone()),
-            audience: Some(ctx.decision.audience.clone()),
-            decision_idempotency_key: Some(if ctx.decision.idempotency_key.is_empty() {
+            decision_principal_id: Some(ctx.decision.principal_id().as_str().to_owned()),
+            presentation_id: Some(ctx.decision.presentation_id().as_str().to_owned()),
+            challenge_id: Some(ctx.decision.challenge_id().as_str().to_owned()),
+            audience: Some(ctx.decision.audience().to_owned()),
+            decision_idempotency_key: Some(if ctx.decision.idempotency_key().as_str().is_empty() {
                 input.idempotency_key.clone()
             } else {
-                ctx.decision.idempotency_key.clone()
+                ctx.decision.idempotency_key().as_str().to_owned()
             }),
         }
     }
@@ -566,22 +821,6 @@ impl Coordinator {
         } else {
             self.repo.root().join(path)
         }
-    }
-
-    fn decision_from_op(&self, op: &SettlementOpRow) -> Result<VerifiedDecision, StorageError> {
-        let principal = op.decision_principal_id.clone().ok_or_else(|| {
-            StorageError::SettlementConflict("settlement op has no decision principal".to_owned())
-        })?;
-        Ok(VerifiedDecision {
-            principal_id: principal,
-            presentation_id: op.presentation_id.clone().unwrap_or_default(),
-            challenge_id: op.challenge_id.clone().unwrap_or_default(),
-            audience: op.audience.clone().unwrap_or_default(),
-            idempotency_key: op
-                .decision_idempotency_key
-                .clone()
-                .unwrap_or_else(|| op.idempotency_key.clone()),
-        })
     }
 
     fn load_record_at(
@@ -605,18 +844,169 @@ impl Coordinator {
         Ok(record)
     }
 
+    /// Rejects a freshly supplied decision that does not describe the
+    /// existing settlement operation.
+    pub(crate) fn validate_decision_against_op(
+        &self,
+        facts: &DecisionFacts,
+        op: &SettlementOpRow,
+    ) -> Result<(), StorageError> {
+        let proposal = self
+            .store
+            .get_proposal(&op.proposal_id)?
+            .ok_or_else(|| StorageError::NotFound(op.proposal_id.clone()))?;
+        if facts.principal_id == proposal.proposer_principal {
+            return Err(settlement_conflict("self-approval is forbidden"));
+        }
+        if facts.proposal_id != op.proposal_id {
+            return Err(settlement_conflict(
+                "decision proposal does not match the settlement operation",
+            ));
+        }
+        if facts.version != proposal.proposal_version {
+            return Err(settlement_conflict(
+                "decision proposal version does not match the stored proposal",
+            ));
+        }
+        if facts.content_hash != op.content_hash || proposal.content_hash != op.content_hash {
+            return Err(settlement_conflict(
+                "decision content hash does not match the settlement operation",
+            ));
+        }
+        if op.decision_principal_id.as_deref() != Some(facts.principal_id.as_str()) {
+            return Err(settlement_conflict(
+                "decision principal does not match the settlement operation",
+            ));
+        }
+        if op.presentation_id.as_deref() != Some(facts.presentation_id.as_str()) {
+            return Err(settlement_conflict(
+                "decision presentation does not match the settlement operation",
+            ));
+        }
+        if op.challenge_id.as_deref() != Some(facts.challenge_id.as_str()) {
+            return Err(settlement_conflict(
+                "decision challenge does not match the settlement operation",
+            ));
+        }
+        if op.audience.as_deref() != Some(facts.audience.as_str()) {
+            return Err(settlement_conflict(
+                "decision audience does not match the settlement operation",
+            ));
+        }
+        let decision_key = op
+            .decision_idempotency_key
+            .as_deref()
+            .unwrap_or(&op.idempotency_key);
+        if facts.idempotency_key != decision_key {
+            return Err(settlement_conflict(
+                "decision idempotency key does not match the settlement operation",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Rejects a context whose staged content does not belong to the
+    /// settlement operation it would resume.
+    pub(crate) fn validate_context_against_op(
+        &self,
+        record: &MemoryRecord,
+        op: &SettlementOpRow,
+    ) -> Result<(), StorageError> {
+        if record.frontmatter.memory_id != op.memory_id {
+            return Err(settlement_conflict(
+                "staged memory id does not match the settlement operation",
+            ));
+        }
+        if record.frontmatter.content_hash != op.content_hash
+            || computed_hash(record) != op.content_hash
+        {
+            return Err(settlement_conflict(
+                "staged content does not match the settlement operation",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Cross-checks a committed settlement operation against durable records
+    /// that are independent of the operation row.
+    ///
+    /// This is an integrity observation only. It never grants recovery
+    /// authority, and a matching database record is not a trusted capability.
+    /// This is not a cryptographic `RecoveryProof` verification. That
+    /// verifier belongs to a later approved recovery specification.
+    fn verify_committed_bindings(&self, op: &SettlementOpRow) -> Result<(), StorageError> {
+        let decision_key = op.decision_idempotency_key.as_deref().ok_or_else(|| {
+            settlement_conflict("settlement operation has no committed decision key")
+        })?;
+        let decision = self
+            .store
+            .get_decision_by_idempotency(decision_key)?
+            .ok_or_else(|| settlement_conflict("committed decision row is missing"))?;
+        let proposal = self
+            .store
+            .get_proposal(&op.proposal_id)?
+            .ok_or_else(|| StorageError::NotFound(op.proposal_id.clone()))?;
+        if proposal.status != "approved" {
+            return Err(settlement_conflict(
+                "proposal is not approved for a committed settlement operation",
+            ));
+        }
+        if decision.proposal_id != op.proposal_id {
+            return Err(settlement_conflict(
+                "committed decision proposal does not match the operation",
+            ));
+        }
+        if decision.proposal_version != proposal.proposal_version {
+            return Err(settlement_conflict(
+                "committed decision version does not match the proposal",
+            ));
+        }
+        if decision.content_hash != op.content_hash || proposal.content_hash != op.content_hash {
+            return Err(settlement_conflict(
+                "committed decision content hash does not match the operation",
+            ));
+        }
+        if decision.resulting_memory_id.as_deref() != Some(op.memory_id.as_str()) {
+            return Err(settlement_conflict(
+                "committed decision memory does not match the operation",
+            ));
+        }
+        if op.decision_principal_id.as_deref() != Some(decision.principal_id.as_str()) {
+            return Err(settlement_conflict(
+                "committed decision principal does not match the operation",
+            ));
+        }
+        if op.presentation_id.as_deref() != Some(decision.presentation_id.as_str()) {
+            return Err(settlement_conflict(
+                "committed decision presentation does not match the operation",
+            ));
+        }
+        if op.challenge_id.as_deref() != Some(decision.challenge_id.as_str()) {
+            return Err(settlement_conflict(
+                "committed decision challenge does not match the operation",
+            ));
+        }
+        if op.audience.as_deref() != Some(decision.audience.as_str()) {
+            return Err(settlement_conflict(
+                "committed decision audience does not match the operation",
+            ));
+        }
+        Ok(())
+    }
+
     fn advance_op(
         &mut self,
         op_id: &str,
         mut ctx: Option<AdvanceContext>,
     ) -> Result<SettleOutcome, StorageError> {
+        // Set only when a genuine trusted decision was validated and
+        // committed during this call. It never starts true, so resuming an
+        // old committed operation cannot look like fresh authorization.
+        let mut authorized_this_call = false;
         for _ in 0..16 {
             let op = self.load_op(op_id)?;
             let state = SettlementState::from_db(&op.state).ok_or_else(|| {
-                StorageError::SettlementConflict(format!(
-                    "unknown settlement state {:?}",
-                    op.state
-                ))
+                StorageError::SettlementConflict(format!("unknown settlement state {:?}", op.state))
             })?;
             match state {
                 SettlementState::Aborted => {
@@ -635,9 +1025,13 @@ impl Coordinator {
                             self.delete_staging(&op)?;
                             let now = now_rfc3339();
                             let template = self.op_template_from_ctx(&op, &c, &now);
-                            self.store.update_op_decision_fields(&op.op_id, &template, &now)?;
                             self.store
-                                .update_op_state(&op.op_id, SettlementState::IntentRecorded, &now)?;
+                                .update_op_decision_fields(&op.op_id, &template, &now)?;
+                            self.store.update_op_state(
+                                &op.op_id,
+                                SettlementState::IntentRecorded,
+                                &now,
+                            )?;
                             ctx = Some(c);
                         }
                     }
@@ -669,13 +1063,34 @@ impl Coordinator {
                     }
                 }
                 SettlementState::Staged => {
-                    let decision = self.decision_from_op(&op)?;
-                    let staging = self.staging_path(&op)?;
-                    let record = self.load_record_at(&op, &staging, "staging file")?;
-                    let c = AdvanceContext { record, decision };
-                    self.do_decision_commit(&op, &c)?;
+                    match ctx.take() {
+                        Some(c) => {
+                            // Fresh trusted authorization is required to finish
+                            // a staged operation. The op row alone is never
+                            // authority.
+                            self.validate_decision_against_op(
+                                &DecisionFacts::from_verified(&c.decision),
+                                &op,
+                            )?;
+                            let staging = self.staging_path(&op)?;
+                            let staged = self.load_record_at(&op, &staging, "staging file")?;
+                            self.validate_context_against_op(&staged, &op)?;
+                            self.do_decision_commit(&op, &c)?;
+                            authorized_this_call = true;
+                        }
+                        None => {
+                            return Ok(recovery_required_outcome(&op));
+                        }
+                    }
                 }
                 SettlementState::DecisionCommitted => {
+                    // Structural integrity only. A consistent database is
+                    // not trusted recovery authority, so an interrupted
+                    // operation cannot be published by recovery.
+                    self.verify_committed_bindings(&op)?;
+                    if !authorized_this_call {
+                        return Ok(recovery_required_outcome(&op));
+                    }
                     let staging = self.staging_path(&op)?;
                     let canonical = self.canonical_path(&op)?;
                     let record = if staging.exists() {
@@ -691,6 +1106,13 @@ impl Coordinator {
                     self.do_rename(&op, &record)?;
                 }
                 SettlementState::FilePublished => {
+                    // Structural integrity only. Activation and indexing
+                    // require trusted recovery authority that does not exist
+                    // in this milestone.
+                    self.verify_committed_bindings(&op)?;
+                    if !authorized_this_call {
+                        return Ok(recovery_required_outcome(&op));
+                    }
                     let canonical = self.canonical_path(&op)?;
                     let record = self.load_record_at(&op, &canonical, "canonical file")?;
                     self.do_activation(&op)?;
@@ -703,16 +1125,14 @@ impl Coordinator {
                     });
                 }
                 SettlementState::Settled => {
-                    let canonical = self.canonical_path(&op)?;
-                    let index_state = match self.store.get_index_job(&op.memory_id, &op.content_hash)? {
-                        Some(job) if job.state == "done" => "done".to_owned(),
-                        Some(_) => {
-                            let record =
-                                self.load_record_at(&op, &canonical, "canonical file")?;
-                            self.try_index(&op, &record)?
-                        }
-                        None => "pending".to_owned(),
-                    };
+                    // Report the recorded derived-index state without
+                    // performing indexing. Retrying jobs belongs to the
+                    // explicit sync_index_jobs path.
+                    let index_state =
+                        match self.store.get_index_job(&op.memory_id, &op.content_hash)? {
+                            Some(job) => job.state,
+                            None => "pending".to_owned(),
+                        };
                     return Ok(SettleOutcome {
                         memory_id: Some(op.memory_id.clone()),
                         proposal_id: op.proposal_id.clone(),
@@ -756,14 +1176,14 @@ impl Coordinator {
             canonical_ref: Some(canonical.to_string_lossy().into_owned()),
             content_hash: op.content_hash.clone(),
             created_at: now.to_owned(),
-            decision_principal_id: Some(ctx.decision.principal_id.clone()),
-            presentation_id: Some(ctx.decision.presentation_id.clone()),
-            challenge_id: Some(ctx.decision.challenge_id.clone()),
-            audience: Some(ctx.decision.audience.clone()),
-            decision_idempotency_key: Some(if ctx.decision.idempotency_key.is_empty() {
+            decision_principal_id: Some(ctx.decision.principal_id().as_str().to_owned()),
+            presentation_id: Some(ctx.decision.presentation_id().as_str().to_owned()),
+            challenge_id: Some(ctx.decision.challenge_id().as_str().to_owned()),
+            audience: Some(ctx.decision.audience().to_owned()),
+            decision_idempotency_key: Some(if ctx.decision.idempotency_key().as_str().is_empty() {
                 op.idempotency_key.clone()
             } else {
-                ctx.decision.idempotency_key.clone()
+                ctx.decision.idempotency_key().as_str().to_owned()
             }),
         }
     }
@@ -798,7 +1218,11 @@ impl Coordinator {
         Ok(())
     }
 
-    fn do_staging(&mut self, op: &SettlementOpRow, ctx: &AdvanceContext) -> Result<(), StorageError> {
+    fn do_staging(
+        &mut self,
+        op: &SettlementOpRow,
+        ctx: &AdvanceContext,
+    ) -> Result<(), StorageError> {
         let staging = self.staging_path(op)?;
         let bytes = serialize(&ctx.record)?;
         if self.fail_point == Some(FailPoint::DuringStagingWrite) {
@@ -828,20 +1252,20 @@ impl Coordinator {
             .ok_or_else(|| StorageError::NotFound(op.proposal_id.clone()))?;
         let now = now_rfc3339();
         let canonical = self.canonical_path(op)?;
-        let decision_key = if ctx.decision.idempotency_key.is_empty() {
+        let decision_key = if ctx.decision.idempotency_key().as_str().is_empty() {
             op.idempotency_key.clone()
         } else {
-            ctx.decision.idempotency_key.clone()
+            ctx.decision.idempotency_key().as_str().to_owned()
         };
         let decision = NewDecision {
             decision_id: new_uuid7(),
             proposal_id: op.proposal_id.clone(),
             idempotency_key: decision_key.clone(),
             action: "approve".to_owned(),
-            principal_id: ctx.decision.principal_id.clone(),
-            presentation_id: ctx.decision.presentation_id.clone(),
-            challenge_id: ctx.decision.challenge_id.clone(),
-            audience: ctx.decision.audience.clone(),
+            principal_id: ctx.decision.principal_id().as_str().to_owned(),
+            presentation_id: ctx.decision.presentation_id().as_str().to_owned(),
+            challenge_id: ctx.decision.challenge_id().as_str().to_owned(),
+            audience: ctx.decision.audience().to_owned(),
             proposal_version: proposal.proposal_version,
             content_hash: op.content_hash.clone(),
             resulting_memory_id: Some(op.memory_id.clone()),
@@ -852,11 +1276,11 @@ impl Coordinator {
             occurred_at: now.clone(),
             event_type: "decision.approved".to_owned(),
             request_id: decision_key,
-            user_id: ctx.decision.principal_id.clone(),
+            user_id: ctx.decision.principal_id().as_str().to_owned(),
             integration_id: Some(proposal.proposer_integration_id.clone()),
             workspace_id: proposal.workspace_id.clone(),
             proposal_id: Some(op.proposal_id.clone()),
-            principal_id: Some(ctx.decision.principal_id.clone()),
+            principal_id: Some(ctx.decision.principal_id().as_str().to_owned()),
             result: "success".to_owned(),
             details: Some(op.memory_id.clone()),
         };
@@ -929,42 +1353,81 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Attempt the index sink once. `DuringIndexSync` leaves the job pending
-    /// and reports `pending` without failing the already settled memory.
+    /// Attempt the index sink once for a just-activated settlement.
+    ///
+    /// Uses the same eligibility gate as retry synchronization. The record
+    /// read during activation is compared with the record loaded by the gate,
+    /// and only the gate's exact validated record is passed to the sink.
+    /// `DuringIndexSync` leaves the job pending and reports `pending` without
+    /// failing the already settled memory.
     fn try_index(
         &mut self,
         op: &SettlementOpRow,
-        record: &MemoryRecord,
+        expected_record: &MemoryRecord,
     ) -> Result<String, StorageError> {
         if self.fail_point == Some(FailPoint::DuringIndexSync) {
             return Ok("pending".to_owned());
         }
         let now = now_rfc3339();
-        let job =
-            self.store
-                .get_index_job(&op.memory_id, &op.content_hash)?;
-        match self.index.index_memory(record) {
-            Ok(()) => {
-                if let Some(job) = job {
-                    self.store.mark_index_done(&job.job_id, &now)?;
+        let job = self.store.get_index_job(&op.memory_id, &op.content_hash)?;
+        match self.eligible_record_for_indexing(&op.memory_id, &op.content_hash) {
+            Ok(record) => {
+                if record != *expected_record {
+                    if let Some(job) = job {
+                        self.store.mark_index_failed(
+                            &job.job_id,
+                            "index record changed after validation",
+                            &now,
+                        )?;
+                    }
+                    return Ok("deferred".to_owned());
                 }
-                Ok("done".to_owned())
+                match self.index.index_memory(&record) {
+                    Ok(()) => {
+                        if let Some(job) = job {
+                            self.store.mark_index_done(&job.job_id, &now)?;
+                        }
+                        Ok("done".to_owned())
+                    }
+                    Err(_) => {
+                        if let Some(job) = job {
+                            self.store.mark_index_failed(
+                                &job.job_id,
+                                "index sink execution failed",
+                                &now,
+                            )?;
+                        }
+                        Ok("failed".to_owned())
+                    }
+                }
             }
-            Err(e) => {
+            Err(reason) => {
                 if let Some(job) = job {
-                    self.store.mark_index_failed(&job.job_id, &e, &now)?;
+                    self.store
+                        .mark_index_failed(&job.job_id, &reason.reason(), &now)?;
                 }
-                Ok("failed".to_owned())
+                Ok("deferred".to_owned())
             }
         }
     }
 }
 
+fn recovery_required_outcome(op: &SettlementOpRow) -> SettleOutcome {
+    SettleOutcome {
+        memory_id: Some(op.memory_id.clone()),
+        proposal_id: op.proposal_id.clone(),
+        status: "recovery_required".to_owned(),
+        index_state: None,
+    }
+}
+
+fn settlement_conflict(message: impl Into<String>) -> StorageError {
+    StorageError::SettlementConflict(message.into())
+}
+
 fn staging_path_for(canonical: &Path, memory_id: &str) -> PathBuf {
     match canonical.parent() {
-        Some(parent) => parent
-            .join(".staging")
-            .join(format!("{memory_id}.md")),
+        Some(parent) => parent.join(".staging").join(format!("{memory_id}.md")),
         None => PathBuf::from(format!(".staging/{memory_id}.md")),
     }
 }

@@ -1,0 +1,20 @@
+[package]
+name = "ma-identity"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+
+[dependencies]
+ma-domain = { path = "../ma-domain" }
+ma-accounts = { path = "../ma-accounts" }
+zeroize.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+sha2.workspace = true
+getrandom.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

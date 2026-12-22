@@ -12,6 +12,8 @@ chrono.workspace = true
 getrandom.workspace = true
 rusqlite.workspace = true
 fs2.workspace = true
+ma-identity = { path = "../ma-identity" }
+tokio = { workspace = true, features = ["sync"] }
 
 [lints]
 workspace = true

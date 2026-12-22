@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ai_client;
+pub mod auth;
 pub mod ai_fallback;
 pub mod catalog;
 pub mod context;

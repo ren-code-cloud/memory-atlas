@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use crate::error::StorageError;
 use crate::ids::{random_hex, validate_id};
+#[cfg(test)]
+use crate::model::{compute_and_set_hash, now_rfc3339, Lifecycle};
 use crate::model::{
-    compute_and_set_hash, computed_hash, now_rfc3339, Frontmatter, Lifecycle, MemoryRecord,
-    Scope, HASH_ALGORITHM, SCHEMA_VERSION,
+    computed_hash, Frontmatter, MemoryRecord, Scope, HASH_ALGORITHM, SCHEMA_VERSION,
 };
 
 /// Canonical Markdown repository rooted at one directory.
@@ -35,7 +36,7 @@ impl MarkdownRepository {
 
     /// Create the top-level layout (`workspaces/` and `.state/locks/`).
     /// Per-workspace memory directories are created on write.
-    pub fn ensure_layout(&self) -> Result<(), StorageError> {
+    pub(crate) fn ensure_layout(&self) -> Result<(), StorageError> {
         std::fs::create_dir_all(self.root.join("workspaces"))?;
         std::fs::create_dir_all(self.root.join(".state").join("locks"))?;
         Ok(())
@@ -128,7 +129,8 @@ impl MarkdownRepository {
     /// Fails with [`StorageError::DuplicateId`] if the target exists. If the
     /// supplied content hash is non-empty it must already match the computed
     /// hash; an empty hash is computed and stored.
-    pub fn create(
+    #[cfg(test)]
+    pub(crate) fn create(
         &self,
         frontmatter: &Frontmatter,
         content: &str,
@@ -201,18 +203,15 @@ impl MarkdownRepository {
     /// revision increments, `previousHash` records the old hash, `updatedAt`
     /// is set to now, and the content hash is recomputed over the new
     /// title, summary, and `content` body.
-    pub fn update(
+    #[cfg(test)]
+    pub(crate) fn update(
         &self,
         record: &MemoryRecord,
         content: &str,
         expected_hash: &str,
     ) -> Result<MemoryRecord, StorageError> {
         let fm = &record.frontmatter;
-        let current = self.read(
-            &fm.workspace_id,
-            fm.project_id.as_deref(),
-            &fm.memory_id,
-        )?;
+        let current = self.read(&fm.workspace_id, fm.project_id.as_deref(), &fm.memory_id)?;
         if current.frontmatter.content_hash != expected_hash {
             return Err(StorageError::HashMismatch(format!(
                 "expected {expected_hash}, current {}",
@@ -222,8 +221,7 @@ impl MarkdownRepository {
         let mut next = record.clone();
         next.content = content.to_owned();
         next.frontmatter.revision = current.frontmatter.revision + 1;
-        next.frontmatter.previous_hash =
-            Some(current.frontmatter.content_hash.clone());
+        next.frontmatter.previous_hash = Some(current.frontmatter.content_hash.clone());
         next.frontmatter.updated_at = now_rfc3339();
         compute_and_set_hash(&mut next);
         self.validate_frontmatter(&next.frontmatter)?;
@@ -237,7 +235,8 @@ impl MarkdownRepository {
     }
 
     /// Archive a memory by rewriting it with lifecycle `archived`.
-    pub fn archive(
+    #[cfg(test)]
+    pub(crate) fn archive(
         &self,
         workspace_id: &str,
         project_id: Option<&str>,
@@ -256,7 +255,8 @@ impl MarkdownRepository {
     /// Lifecycle transitions are the normal way to retire a memory. This
     /// removal exists for tests and administrator operations only. Tombstone
     /// flows use the lifecycle field, never this function.
-    pub fn remove_canonical(
+    #[cfg(test)]
+    pub(crate) fn remove_canonical(
         &self,
         workspace_id: &str,
         project_id: Option<&str>,
@@ -286,9 +286,7 @@ impl MarkdownRepository {
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.is_file()
-                && path.extension().map(|e| e == "md").unwrap_or(false)
-            {
+            if path.is_file() && path.extension().map(|e| e == "md").unwrap_or(false) {
                 paths.push(path);
             }
         }
@@ -302,9 +300,7 @@ impl MarkdownRepository {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(StorageError::NotFound(
-                    path.to_string_lossy().into_owned(),
-                ))
+                return Err(StorageError::NotFound(path.to_string_lossy().into_owned()))
             }
             Err(e) => return Err(StorageError::Io(e)),
         };
@@ -324,9 +320,8 @@ pub fn serialize(record: &MemoryRecord) -> Result<Vec<u8>, StorageError> {
 /// Parse bytes in the serialize format. The body is everything after the
 /// closing fence line's newline, verbatim (no trimming).
 pub fn parse(bytes: &[u8]) -> Result<MemoryRecord, StorageError> {
-    let text = String::from_utf8(bytes.to_vec()).map_err(|e| {
-        StorageError::InvalidFrontmatter(format!("file is not valid UTF-8: {e}"))
-    })?;
+    let text = String::from_utf8(bytes.to_vec())
+        .map_err(|e| StorageError::InvalidFrontmatter(format!("file is not valid UTF-8: {e}")))?;
     let mut offset = 0usize;
     let mut opening_found = false;
     let mut json_start = 0usize;
@@ -377,7 +372,7 @@ pub fn parse(bytes: &[u8]) -> Result<MemoryRecord, StorageError> {
 /// renames it over the destination, then syncs the parent directory on
 /// Unix. On any error the temporary file is removed and the destination is
 /// never left partially written.
-pub fn atomic_write_path(path: &Path, bytes: &[u8]) -> Result<(), StorageError> {
+pub(crate) fn atomic_write_path(path: &Path, bytes: &[u8]) -> Result<(), StorageError> {
     let parent = path.parent().ok_or_else(|| {
         StorageError::Validation(format!("path has no parent: {}", path.display()))
     })?;
@@ -404,7 +399,7 @@ pub fn atomic_write_path(path: &Path, bytes: &[u8]) -> Result<(), StorageError> 
 
 /// Sync a directory so a rename inside it is durable. Unix only; a no-op
 /// elsewhere.
-pub fn sync_dir(dir: &Path) {
+pub(crate) fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     {
         if let Ok(f) = std::fs::File::open(dir) {

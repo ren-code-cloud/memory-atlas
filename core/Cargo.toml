@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/ma-domain",
+    "crates/ma-accounts",
+    "crates/ma-identity",
     "crates/ma-server",
     "crates/ma-application",
     "crates/ma-persistence",
@@ -25,17 +27,21 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 url = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 fs2 = "0.4"
+argon2 = "0.6"
+zeroize = "1"
 
 [workspace.package]
 edition = "2021"
 
-# ma-domain/src is a byte-exact port of the frozen reference crate
-# rust/crates/proposal-domain (Step 6B). That crate was accepted with these
-# three clippy findings; suppression lives here so the ported source stays
-# byte-identical to the reference. Do not resolve them by editing domain
-# logic while the reference is frozen.
-# Findings: ApprovalOutcome/TransitionOutcome variant size difference;
-# AuthorizationEvidence::from_verified_boundary argument count.
+# ma-domain/src follows the frozen reference crate rust/crates/proposal-domain
+# (Step 6B) with recorded divergences. By explicit human decision in
+# MA-IMP-02 (S17), the trusted approval boundary and authorization evidence
+# code moved out of ma-domain. Proposal::plan_decision now takes only a
+# DecisionRequest, and DecisionPlan no longer carries an authorization value.
+# The remaining ma-domain/src source stays byte-identical to the reference
+# except for that signature change and associated tests. The rust/ reference
+# crate stays frozen historical material and is not edited. The two clippy
+# suppressions below remain until a separate decision removes them.
 [workspace.lints.clippy]
 large_enum_variant = "allow"
 too_many_arguments = "allow"

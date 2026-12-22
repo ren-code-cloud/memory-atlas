@@ -61,11 +61,17 @@ pub fn scan_repository(root: &Path) -> ScanReport {
                 let computed = recompute(&record);
                 let stored = record.frontmatter.content_hash.clone();
                 if stored != computed
-                    && !report.hash_mismatches.contains(&record.frontmatter.memory_id)
+                    && !report
+                        .hash_mismatches
+                        .contains(&record.frontmatter.memory_id)
                 {
-                    report.hash_mismatches.push(record.frontmatter.memory_id.clone());
+                    report
+                        .hash_mismatches
+                        .push(record.frontmatter.memory_id.clone());
                 }
-                *counts.entry(record.frontmatter.memory_id.clone()).or_insert(0) += 1;
+                *counts
+                    .entry(record.frontmatter.memory_id.clone())
+                    .or_insert(0) += 1;
                 report.valid.push(ScannedMemory {
                     memory_id: record.frontmatter.memory_id.clone(),
                     workspace_id: record.frontmatter.workspace_id.clone(),
@@ -123,8 +129,7 @@ pub fn scan_and_reconcile(root: &Path, store: &OperationalStore) -> ScanReport {
 
     for scanned in report.valid.iter() {
         let registered = registry.iter().find(|r| {
-            (r.state == "active" || r.state == "committing")
-                && r.memory_id == scanned.memory_id
+            (r.state == "active" || r.state == "committing") && r.memory_id == scanned.memory_id
         });
         match registered {
             None => report.unexpected_files.push(scanned.path.clone()),

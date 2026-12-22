@@ -184,7 +184,9 @@ pub struct OperationalStore {
     pub(crate) conn: Connection,
 }
 
-const SCHEMA_V1: &str = "
+/// The trusted legacy v1 DDL. Shared by the operational store, the read-only
+/// compatibility classifier and its tests so the baseline is never duplicated.
+pub(crate) const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS memory_registry(
     memory_id TEXT PRIMARY KEY,
     workspace_id TEXT NOT NULL,
@@ -326,9 +328,9 @@ impl OperationalStore {
 
     /// Apply schema migrations. Idempotent; safe on every open.
     pub fn migrate(&mut self) -> Result<(), StorageError> {
-        let version: i64 =
-            self.conn
-                .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version == 0 {
             self.conn.execute_batch(SCHEMA_V1)?;
             self.conn.execute("PRAGMA user_version = 1", [])?;
@@ -352,7 +354,8 @@ impl OperationalStore {
 
     // -- users / integrations -------------------------------------------------
 
-    pub fn insert_user(&self, user: &NewUser) -> Result<(), StorageError> {
+    #[cfg(test)]
+    pub(crate) fn insert_user(&self, user: &NewUser) -> Result<(), StorageError> {
         validate_id(&user.user_id)?;
         validate_id(&user.principal_id)?;
         self.conn.execute(
@@ -389,31 +392,16 @@ impl OperationalStore {
         Ok(rows.next().transpose()?)
     }
 
-    pub fn insert_integration(&self, integration: &NewIntegration) -> Result<(), StorageError> {
-        validate_id(&integration.integration_id)?;
-        validate_id(&integration.owner_user_id)?;
-        self.conn.execute(
-            "INSERT INTO integrations(integration_id, owner_user_id, platform, scopes, status, credential_hash, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                integration.integration_id,
-                integration.owner_user_id,
-                integration.platform,
-                integration.scopes,
-                integration.status,
-                integration.credential_hash,
-                integration.created_at
-            ],
-        )?;
-        Ok(())
-    }
-
     // -- proposals ------------------------------------------------------------
 
     /// Get-or-create a proposal by idempotency key. The same key with the
     /// same content hash returns the existing row; the same key with a
     /// different hash is a [`StorageError::ProposalConflict`].
-    pub fn create_proposal(&self, proposal: &NewProposal) -> Result<ProposalRow, StorageError> {
+    #[cfg(test)]
+    pub(crate) fn create_proposal(
+        &self,
+        proposal: &NewProposal,
+    ) -> Result<ProposalRow, StorageError> {
         validate_id(&proposal.proposal_id)?;
         validate_id(&proposal.workspace_id)?;
         if let Some(p) = &proposal.project_id {
@@ -473,14 +461,12 @@ impl OperationalStore {
 
     // -- decisions / audit ------------------------------------------------------
 
-    pub fn insert_decision(&self, decision: &NewDecision) -> Result<(), StorageError> {
+    #[cfg(test)]
+    pub(crate) fn insert_decision(&self, decision: &NewDecision) -> Result<(), StorageError> {
         insert_decision_conn(&self.conn, decision)
     }
 
-    pub fn count_decisions_for_proposal(
-        &self,
-        proposal_id: &str,
-    ) -> Result<i64, StorageError> {
+    pub fn count_decisions_for_proposal(&self, proposal_id: &str) -> Result<i64, StorageError> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM decisions WHERE proposal_id = ?1",
             params![proposal_id],
@@ -515,10 +501,6 @@ impl OperationalStore {
         Ok(rows.next().transpose()?)
     }
 
-    pub fn insert_audit(&self, audit: &NewAudit) -> Result<(), StorageError> {
-        insert_audit_conn(&self.conn, audit)
-    }
-
     pub fn count_audit_for_proposal(
         &self,
         proposal_id: &str,
@@ -533,14 +515,16 @@ impl OperationalStore {
 
     // -- registry ---------------------------------------------------------------
 
-    pub fn upsert_registry_committing(
+    #[cfg(test)]
+    pub(crate) fn upsert_registry_committing(
         &self,
         row: &RegistryUpsert,
     ) -> Result<(), StorageError> {
         upsert_registry_committing_conn(&self.conn, row)
     }
 
-    pub fn mark_registry_active(
+    #[cfg(test)]
+    pub(crate) fn mark_registry_active(
         &self,
         memory_id: &str,
         updated_at: &str,
@@ -576,7 +560,7 @@ impl OperationalStore {
 
     // -- settlement ops -----------------------------------------------------------
 
-    pub fn insert_op(&self, op: &NewSettlementOp) -> Result<(), StorageError> {
+    pub(crate) fn insert_op(&self, op: &NewSettlementOp) -> Result<(), StorageError> {
         validate_id(&op.op_id)?;
         validate_id(&op.memory_id)?;
         self.conn.execute(
@@ -614,6 +598,26 @@ impl OperationalStore {
         Ok(rows.next().transpose()?)
     }
 
+    /// All settlement operations recorded for one memory, ordered by id.
+    ///
+    /// A unique operation is expected. Callers must fail closed on more than
+    /// one rather than guessing.
+    pub(crate) fn list_ops_for_memory(
+        &self,
+        memory_id: &str,
+    ) -> Result<Vec<SettlementOpRow>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT op_id, idempotency_key, proposal_id, memory_id, state, staging_ref, canonical_ref, content_hash, created_at, updated_at, decision_principal_id, presentation_id, challenge_id, audience, decision_idempotency_key \
+             FROM settlement_ops WHERE memory_id = ?1 ORDER BY op_id",
+        )?;
+        let rows = stmt.query_map(params![memory_id], map_op)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     pub fn get_op(&self, op_id: &str) -> Result<Option<SettlementOpRow>, StorageError> {
         let mut stmt = self.conn.prepare(
             "SELECT op_id, idempotency_key, proposal_id, memory_id, state, staging_ref, canonical_ref, content_hash, created_at, updated_at, decision_principal_id, presentation_id, challenge_id, audience, decision_idempotency_key \
@@ -623,7 +627,7 @@ impl OperationalStore {
         Ok(rows.next().transpose()?)
     }
 
-    pub fn update_op_state(
+    pub(crate) fn update_op_state(
         &self,
         op_id: &str,
         state: SettlementState,
@@ -673,20 +677,16 @@ impl OperationalStore {
 
     // -- index jobs ---------------------------------------------------------------
 
-    pub fn enqueue_index_job(
-        &self,
-        job_id: &str,
-        memory_id: &str,
-        content_hash: &str,
-        created_at: &str,
-    ) -> Result<(), StorageError> {
-        enqueue_index_job_conn(&self.conn, job_id, memory_id, content_hash, created_at)
-    }
-
+    /// Pending and failed index jobs, least-attempted first.
+    ///
+    /// The attempts ordering bounds starvation. A permanently ineligible job
+    /// gains an attempt each pass and sinks below jobs that have not been
+    /// attempted as often.
     pub fn pending_index_jobs(&self, limit: usize) -> Result<Vec<IndexJobRow>, StorageError> {
         let mut stmt = self.conn.prepare(
             "SELECT job_id, memory_id, content_hash, state, attempts, last_error, created_at, updated_at \
-             FROM index_jobs WHERE state IN ('pending', 'failed') ORDER BY created_at, job_id LIMIT ?1",
+             FROM index_jobs WHERE state IN ('pending', 'failed') \
+             ORDER BY attempts, created_at, job_id LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit as i64], map_index_job)?;
         let mut out = Vec::new();
@@ -709,7 +709,11 @@ impl OperationalStore {
         Ok(rows.next().transpose()?)
     }
 
-    pub fn mark_index_done(&self, job_id: &str, updated_at: &str) -> Result<(), StorageError> {
+    pub(crate) fn mark_index_done(
+        &self,
+        job_id: &str,
+        updated_at: &str,
+    ) -> Result<(), StorageError> {
         self.conn.execute(
             "UPDATE index_jobs SET state = 'done', last_error = NULL, updated_at = ?2 WHERE job_id = ?1",
             params![job_id, updated_at],
@@ -717,7 +721,7 @@ impl OperationalStore {
         Ok(())
     }
 
-    pub fn mark_index_failed(
+    pub(crate) fn mark_index_failed(
         &self,
         job_id: &str,
         error: &str,
@@ -735,7 +739,7 @@ impl OperationalStore {
     /// Commit the approval decision: decision row, audit row, registry row in
     /// `committing`, proposal marked approved, and the settlement op moved to
     /// `DecisionCommitted`, all in one transaction.
-    pub fn commit_approval_decision(
+    pub(crate) fn commit_approval_decision(
         &mut self,
         decision: &NewDecision,
         audit: &NewAudit,
@@ -750,7 +754,11 @@ impl OperationalStore {
         let changed = tx.execute(
             "UPDATE proposals SET status = 'approved', decider_principal = ?2, decided_at = ?3 \
              WHERE proposal_id = ?1 AND status = 'pending'",
-            params![decision.proposal_id, decision.principal_id, decision.decided_at],
+            params![
+                decision.proposal_id,
+                decision.principal_id,
+                decision.decided_at
+            ],
         )?;
         if changed != 1 {
             return Err(StorageError::ProposalConflict(format!(
@@ -766,14 +774,22 @@ impl OperationalStore {
 
     /// Commit the rejection: decision row, audit row, proposal marked
     /// rejected, all in one transaction. No file state is touched.
-    pub fn commit_rejection(&mut self, decision: &NewDecision, audit: &NewAudit) -> Result<(), StorageError> {
+    pub(crate) fn commit_rejection(
+        &mut self,
+        decision: &NewDecision,
+        audit: &NewAudit,
+    ) -> Result<(), StorageError> {
         let tx = self.conn.transaction()?;
         insert_decision_conn(&tx, decision)?;
         insert_audit_conn(&tx, audit)?;
         let changed = tx.execute(
             "UPDATE proposals SET status = 'rejected', decider_principal = ?2, decided_at = ?3 \
              WHERE proposal_id = ?1 AND status = 'pending'",
-            params![decision.proposal_id, decision.principal_id, decision.decided_at],
+            params![
+                decision.proposal_id,
+                decision.principal_id,
+                decision.decided_at
+            ],
         )?;
         if changed != 1 {
             return Err(StorageError::ProposalConflict(format!(
@@ -787,7 +803,7 @@ impl OperationalStore {
 
     /// Activate a published memory: registry becomes `active`, the op becomes
     /// settled, and an index job is enqueued, all in one transaction.
-    pub fn activate_settlement(
+    pub(crate) fn activate_settlement(
         &mut self,
         op_id: &str,
         memory_id: &str,
@@ -919,7 +935,10 @@ fn insert_audit_conn(conn: &Connection, a: &NewAudit) -> Result<(), StorageError
     Ok(())
 }
 
-fn upsert_registry_committing_conn(conn: &Connection, r: &RegistryUpsert) -> Result<(), StorageError> {
+fn upsert_registry_committing_conn(
+    conn: &Connection,
+    r: &RegistryUpsert,
+) -> Result<(), StorageError> {
     conn.execute(
         "INSERT INTO memory_registry(memory_id, workspace_id, project_id, scope, lifecycle, content_hash, file_ref, proposal_id, state, created_at, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'committing', ?9, ?10) \

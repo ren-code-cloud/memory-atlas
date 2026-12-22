@@ -1,0 +1,160 @@
+{
+  "base": "http://localhost:9005",
+  "deployedAt": "2026-12-19T12:29:22.917Z",
+  "results": [
+    {
+      "id": "01a",
+      "description": "Login screen renders",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "01b",
+      "description": "Incorrect credentials show an honest error",
+      "ok": true,
+      "detail": "The email or password is incorrect."
+    },
+    {
+      "id": "02",
+      "description": "Successful login reaches the dashboard",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "05",
+      "description": "Theme switching works",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "04a",
+      "description": "Account shows the real audience",
+      "ok": true,
+      "detail": "memory-atlas"
+    },
+    {
+      "id": "04b",
+      "description": "Account reveals the actual principal id",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "04c",
+      "description": "Account reveals the actual session id",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "03",
+      "description": "Refresh restores the authenticated shell",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "06",
+      "description": "Unavailable destination makes no request",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "07a",
+      "description": "Mobile drawer opens with focus inside",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "07b",
+      "description": "Escape closes the drawer and returns focus",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "07c",
+      "description": "No horizontal overflow at 360px",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "10a",
+      "description": "Outage screen replaces the shell",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "10b",
+      "description": "/me retry recovers the shell",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "10c",
+      "description": "Failed logout conceals protected content",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "10d",
+      "description": "Retry sign out reaches the login screen",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "09",
+      "description": "Reload after logout remains unauthenticated",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "11a",
+      "description": "Retry-After blocks submission",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "11b",
+      "description": "Retry-After countdown recovers",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "11c",
+      "description": "Login succeeds after the delay",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "12",
+      "description": "No unauthorized non-auth /api requests",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "console",
+      "description": "No uncaught page errors",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "apiRequests": [
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login",
+    "POST /api/auth/login",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/logout",
+    "POST /api/auth/logout",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login",
+    "POST /api/auth/login"
+  ]
+}

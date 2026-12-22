@@ -42,7 +42,9 @@ pub fn new_uuid7() -> String {
             .unwrap_or(0);
         bytes.copy_from_slice(&nanos.to_le_bytes());
         for (i, b) in bytes.iter_mut().enumerate() {
-            *b = b.wrapping_add((millis >> (i % 8 * 8)) as u8).wrapping_add(i as u8);
+            *b = b
+                .wrapping_add((millis >> (i % 8 * 8)) as u8)
+                .wrapping_add(i as u8);
         }
     }
     bytes[0] = ((millis >> 40) & 0xff) as u8;
@@ -62,12 +64,7 @@ pub fn new_memory_id() -> String {
 }
 
 fn format_uuid(bytes: &[u8; 16]) -> String {
-    let hex = |slice: &[u8]| {
-        slice
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
+    let hex = |slice: &[u8]| slice.iter().map(|b| format!("{b:02x}")).collect::<String>();
     format!(
         "{}-{}-{}-{}-{}",
         hex(&bytes[0..4]),

@@ -101,3 +101,83 @@ export function MoonIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function MenuIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 7h16" />
+      <path d="M4 12h16" />
+      <path d="M4 17h16" />
+    </svg>
+  );
+}
+
+export function OverviewIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x={4} y={4} width={7} height={7} rx={1.5} />
+      <rect x={13} y={4} width={7} height={7} rx={1.5} />
+      <rect x={4} y={13} width={7} height={7} rx={1.5} />
+      <rect x={13} y={13} width={7} height={7} rx={1.5} />
+    </svg>
+  );
+}
+
+export function MemoriesIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 16 9 5 9-5" />
+    </svg>
+  );
+}
+
+export function ProjectsIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+    </svg>
+  );
+}
+
+export function ArchiveIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x={3} y={4} width={18} height={5} rx={1} />
+      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9" />
+      <path d="M10 13h4" />
+    </svg>
+  );
+}
+
+export function AccountIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx={12} cy={8} r={4} />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </svg>
+  );
+}
+
+export function SessionsIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx={8} cy={12} r={4} />
+      <path d="M12 12h9" />
+      <path d="M18 12v3" />
+      <path d="M21 12v2" />
+    </svg>
+  );
+}
+
+export function LogoutIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
+      <path d="M10 8l-4 4 4 4" />
+      <path d="M6 12h10" />
+    </svg>
+  );
+}
+

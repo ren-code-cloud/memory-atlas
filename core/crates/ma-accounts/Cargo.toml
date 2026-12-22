@@ -1,0 +1,22 @@
+[package]
+name = "ma-accounts"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+
+# Deployment-level accounts SQLite foundation, extracted from ma-storage by
+# MA-IMP-03B (AUTH-01-01). It never depends on ma-identity or ma-storage.
+[dependencies]
+serde_json.workspace = true
+getrandom.workspace = true
+chrono.workspace = true
+rusqlite.workspace = true
+fs2.workspace = true
+argon2.workspace = true
+zeroize.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

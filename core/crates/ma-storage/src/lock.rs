@@ -47,6 +47,14 @@ impl WriterGuard {
             Err(e) => Err(StorageError::Io(e)),
         }
     }
+
+    /// Wraps a file whose exclusive OS lock the caller already holds.
+    ///
+    /// Crate-internal. It performs no locking and no validation of its own;
+    /// the guard only releases the lock on drop.
+    pub(crate) fn from_locked_file(file: File) -> Self {
+        Self { file }
+    }
 }
 
 impl Drop for WriterGuard {

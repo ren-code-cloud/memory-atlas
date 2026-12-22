@@ -1,0 +1,17 @@
+{
+  "loginScreen": "Memory Atlas\nPERSONAL\nSign in\n\nYour memories stay on this machine.\n\nEMAIL\nPASSWORD\nSign in\n\nLocal-first. No cloud account required.",
+  "landing": "Memory Atlas\nSign out\n\nAUTHENTICATED SESSION\n\nWelcome back.\n\nThis browser is signed in to the local Memory Atlas runtime.\n\nPRINCIPAL\nhuman:01a2896f-8ac4-7c92-8af9-436863287776\nAUDIENCE\nmemory-atlas\nSESSION\n01a28970-acf…\n\nThe memory explorer and archive stay closed here until their authenticated replacement APIs are available. Their source is preserved.",
+  "signedOut": "Memory Atlas\nPERSONAL\nSign in\n\nYour memories stay on this machine.\n\nEMAIL\nPASSWORD\nSign in\n\nLocal-first. No cloud account required.",
+  "restoredAfterReload": true,
+  "meStatusAfterLogin": 200,
+  "apiCalls": [
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/logout"
+  ],
+  "legacyCalls": []
+}

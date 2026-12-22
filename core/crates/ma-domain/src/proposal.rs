@@ -1,6 +1,5 @@
 use crate::{
-    AuthorizationEvidence, ChallengeId, ContentHash, DomainError, IdempotencyKey, PresentationId,
-    PrincipalId, ProposalId, ProposalStateName, ProposalVersion,
+    ContentHash, DomainError, IdempotencyKey, ProposalId, ProposalStateName, ProposalVersion,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -93,16 +92,19 @@ impl Proposal {
 
     /// Computes a pure transition plan. It never writes canonical data or
     /// changes `self`; a persistence adapter must commit the returned plan.
+    ///
+    /// This function accepts no authorization value and returns none. A plan
+    /// is ordinary planning data and cannot authorize persistence. Any
+    /// idempotent replay or principal binding must be established by the
+    /// trusted authority that owns durable evidence before this function is
+    /// called.
     pub fn plan_decision(
         &self,
         request: &DecisionRequest,
-        evidence: Option<&AuthorizationEvidence>,
     ) -> Result<TransitionOutcome, DomainError> {
-        let evidence = evidence.ok_or(DomainError::AuthorizationRequired)?;
-
         if let Some(previous) = &self.receipt {
             if previous.idempotency_key == request.idempotency_key {
-                return if previous.matches(request, evidence) {
+                return if previous.matches(request) {
                     Ok(TransitionOutcome::Duplicate(previous.clone()))
                 } else {
                     Err(DomainError::IdempotencyConflict)
@@ -118,13 +120,6 @@ impl Proposal {
         }
         if request.expected_content_hash != self.content_hash {
             return Err(DomainError::ContentHashMismatch);
-        }
-        if !evidence.matches_proposal(self) {
-            return Err(DomainError::AuthorizationBindingMismatch);
-        }
-        if evidence.idempotency_key != request.idempotency_key || evidence.action != request.action
-        {
-            return Err(DomainError::IdempotencyConflict);
         }
         if self.state != ProposalState::Pending {
             return Err(DomainError::AlreadySettled(self.state.into()));
@@ -158,9 +153,6 @@ impl Proposal {
             },
             action: request.action.clone(),
             idempotency_key: request.idempotency_key.clone(),
-            principal: evidence.principal.clone(),
-            presentation: evidence.presentation.clone(),
-            challenge: evidence.challenge.clone(),
             resulting_state: settled_state,
             successor: successor.as_ref().map(|proposal| ProposalVersionRef {
                 id: proposal.id.clone(),
@@ -179,16 +171,7 @@ impl Proposal {
         Ok(TransitionOutcome::Applied(DecisionPlan {
             settled_proposal: settled,
             successor,
-            authorization: evidence.clone(),
         }))
-    }
-}
-
-impl AuthorizationEvidence {
-    fn matches_proposal(&self, proposal: &Proposal) -> bool {
-        self.proposal_id == proposal.id
-            && self.version == proposal.version
-            && self.content_hash == proposal.content_hash
     }
 }
 
@@ -199,32 +182,29 @@ pub struct ProposalVersionRef {
     pub content_hash: ContentHash,
 }
 
+/// Ordinary record of a planned transition.
+///
+/// It is not authorization. It carries no principal, presentation or
+/// challenge binding. Trusted replay checks belong to the authorization
+/// authority that owns durable evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionReceipt {
     pub proposal: ProposalVersionRef,
     pub action: DecisionAction,
     pub idempotency_key: IdempotencyKey,
-    pub principal: PrincipalId,
-    pub presentation: PresentationId,
-    pub challenge: ChallengeId,
     pub resulting_state: ProposalState,
     pub successor: Option<ProposalVersionRef>,
 }
 
 impl DecisionReceipt {
-    fn matches(&self, request: &DecisionRequest, evidence: &AuthorizationEvidence) -> bool {
+    fn matches(&self, request: &DecisionRequest) -> bool {
         self.proposal.version == request.expected_version
             && self.proposal.content_hash == request.expected_content_hash
             && self.action == request.action
-            && self.principal == evidence.principal
-            && self.presentation == evidence.presentation
-            && self.challenge == evidence.challenge
-            && evidence.proposal_id == self.proposal.id
-            && evidence.version == self.proposal.version
-            && evidence.content_hash == self.proposal.content_hash
     }
 }
 
+/// Pure transition result. It is inert planning data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionPlan {
     /// Resulting proposal state; not proof that the state has been persisted.
@@ -232,13 +212,6 @@ pub struct DecisionPlan {
     /// Present only for a revision. The old proposal is superseded and this
     /// successor starts pending at the next version.
     pub successor: Option<Proposal>,
-    pub(crate) authorization: AuthorizationEvidence,
-}
-
-impl DecisionPlan {
-    pub fn authorization(&self) -> &AuthorizationEvidence {
-        &self.authorization
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

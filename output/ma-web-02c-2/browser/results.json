@@ -1,0 +1,140 @@
+{
+  "base": "http://localhost:9005",
+  "deployedAt": "2026-12-19T13:50:31.753Z",
+  "results": [
+    {
+      "id": "SES-UI-01",
+      "description": "Login reaches the shell and Sessions opens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-02",
+      "description": "The current session is identified and badged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-03",
+      "description": "Single-session empty state is shown",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-04",
+      "description": "Context B signed in independently",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-05",
+      "description": "Context A refresh shows both sessions with current first",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-06",
+      "description": "Cancel closes the dialog with no DELETE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-07",
+      "description": "Context A revoked the other session",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-08",
+      "description": "Context B lost its session and sees the login screen",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-09",
+      "description": "Context A remains authenticated",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-15",
+      "description": "Both themes render on the sessions page",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-10",
+      "description": "An ambiguous 401 revalidates and reports the target unavailable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-11",
+      "description": "A 503 never claims success and reconciles the list",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-12",
+      "description": "A stale CSRF proof is rejected with an explanation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-14",
+      "description": "Mobile drawer and dialog keep focus correct",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-13",
+      "description": "Logout clears protected session state and reload stays signed out",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "SES-UI-16",
+      "description": "No unauthorized legacy /api requests",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "id": "console",
+      "description": "No uncaught page errors",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "apiRequests": [
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/me",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "DELETE /api/auth/sessions/01a28e90-9d31-7916-a230-0b3d0f2ca072",
+    "GET /api/auth/sessions",
+    "GET /api/auth/me",
+    "GET /api/auth/sessions",
+    "DELETE /api/auth/sessions/01a28e90-b904-7971-baf8-c009c18dba9d",
+    "GET /api/auth/me",
+    "GET /api/auth/sessions",
+    "GET /api/auth/me",
+    "DELETE /api/auth/sessions/01a28e90-b904-7971-baf8-c009c18dba9d",
+    "GET /api/auth/sessions",
+    "DELETE /api/auth/sessions/01a28e90-b904-7971-baf8-c009c18dba9d",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "POST /api/auth/logout"
+  ],
+  "deleteRequests": [
+    "/api/auth/sessions/01a28e90-9d31-7916-a230-0b3d0f2ca072",
+    "/api/auth/sessions/01a28e90-b904-7971-baf8-c009c18dba9d",
+    "/api/auth/sessions/01a28e90-b904-7971-baf8-c009c18dba9d",
+    "/api/auth/sessions/01a28e90-b904-7971-baf8-c009c18dba9d"
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "base": "http://localhost:9005",
+  "deployedAt": "2026-12-19T14:29:05.781Z",
+  "results": [
+    {
+      "id": "MAND-01/02",
+      "description": "A and B are signed in independently and both display active sessions",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "MAND-03",
+      "description": "Context A revoked the other session",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "MAND-04/05",
+      "description": "In-page Refresh (no reload) reaches the sign-in state",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "MAND-06",
+      "description": "Expired-session notice is shown",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "MAND-07",
+      "description": "Zero protected session cards and revoke controls",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "MAND-08",
+      "description": "Context A remains authenticated and operational",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "MAND-09",
+      "description": "No stale response restores protected UI in context B",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "INT-503",
+      "description": "Cached list plus 503 shows a warning and disables revocation",
+      "ok": true,
+      "detail": "503 intercepted",
+      "intercepted": true
+    },
+    {
+      "id": "INT-RECOVER",
+      "description": "Manual retry restores fresh data and actions",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "INT-500",
+      "description": "Ambiguous list 500 triggers exactly one /me revalidation and keeps the user",
+      "ok": true,
+      "detail": "500 intercepted, /me real",
+      "intercepted": true
+    },
+    {
+      "id": "INT-DELETE-503",
+      "description": "A DELETE 503 never claims revocation",
+      "ok": true,
+      "detail": "503 intercepted",
+      "intercepted": true
+    },
+    {
+      "id": "INT-POST-204",
+      "description": "Confirmed revocation is distinguished from list freshness",
+      "ok": true,
+      "detail": "list GET intercepted after a real 204",
+      "intercepted": true
+    },
+    {
+      "id": "GENERAL-API",
+      "description": "No unauthorized legacy /api requests",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    },
+    {
+      "id": "GENERAL-CONSOLE",
+      "description": "No uncaught page errors",
+      "ok": true,
+      "detail": "",
+      "intercepted": false
+    }
+  ],
+  "requestsA": [
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "DELETE /api/auth/sessions/01a28eb4-c04f-7001-871a-ee8f2c3c259f",
+    "GET /api/auth/sessions",
+    "GET /api/auth/me",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/me",
+    "GET /api/auth/sessions",
+    "DELETE /api/auth/sessions/01a28eb4-cb61-75d5-adbe-dc124a7d6874",
+    "GET /api/auth/sessions",
+    "DELETE /api/auth/sessions/01a28eb4-cb61-75d5-adbe-dc124a7d6874",
+    "GET /api/auth/sessions"
+  ],
+  "requestsB": [
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/sessions",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "GET /api/auth/me",
+    "POST /api/auth/login"
+  ]
+}

@@ -19,6 +19,9 @@ export default defineConfig({
   server: {
     port: 9003,
     proxy: {
+      // The Rust auth runtime (ma-auth) owns /api/auth. Keep it before the
+      // legacy /api fallback, Vite matches proxy keys in order.
+      "/api/auth": "http://127.0.0.1:9013",
       // Phase 10: same-origin /api during development → no CORS surface.
       "/api": "http://localhost:4310",
     },
