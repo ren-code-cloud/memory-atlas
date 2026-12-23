@@ -1321,3 +1321,166 @@ async fn setup_rejects_redirected_repository_parent_and_never_retries() {
     assert_eq!(setup_totals(&f), (1, 1, 0));
     assert_eq!(std::fs::read_dir(destination).unwrap().count(), 0);
 }
+
+mod approvals {
+    use super::*;
+    use ma_identity::{approval_store::*, RecoveryTransition::*};
+    fn candidate() -> Candidate {
+        Candidate::new(
+            "suggestion",
+            1,
+            "memory",
+            b"private fixture bytes".to_vec(),
+            Choice::Approve,
+        )
+        .unwrap()
+    }
+    fn decide(p: &Prompt) -> Command {
+        Command::Decide {
+            prompt: p.clone(),
+            request: "request".into(),
+        }
+    }
+    fn recover(r: &Receipt) -> Command {
+        Command::Recover {
+            operation: r.operation.clone(),
+            transition: CompleteCommittedPublication,
+        }
+    }
+    async fn show(s: &PersonalRepositoryService, k: &SessionSecret, c: Candidate) -> Prompt {
+        let Outcome::Presented(p) = s.approval(k, Command::Present(c.clone())).await.unwrap()
+        else {
+            panic!()
+        };
+        assert!(p.candidate == c);
+        p
+    }
+    async fn commit(s: &PersonalRepositoryService, k: &SessionSecret, p: &Prompt) -> Receipt {
+        let Outcome::Committed(r) = s.approval(k, decide(p)).await.unwrap() else {
+            panic!()
+        };
+        r
+    }
+    #[tokio::test]
+    async fn evidence_retry_reopen_and_proof() {
+        let mut f = BindingFixture::create("evidence-reopen");
+        let (root, _) = opened_layout(&f, &f.binding());
+        let k = presented(&f);
+        let a = Arc::new(f.take_authority());
+        let s = PersonalRepositoryService::new(f.deployment().clone(), a.clone()).unwrap();
+        let p = show(&s, &k, candidate()).await;
+        let (x, y) = tokio::join!(commit(&s, &k, &p), commit(&s, &k, &p));
+        assert_eq!(x, y);
+        assert!(s.shutdown().await);
+        drop(s);
+        let s = PersonalRepositoryService::new(f.deployment().clone(), a).unwrap();
+        assert_eq!(commit(&s, &k, &p).await, x);
+        let Outcome::Recovery(proof) = s.approval(&k, recover(&x)).await.unwrap() else {
+            panic!()
+        };
+        assert_eq!(proof.decision_id(), x.decision);
+        assert_eq!(proof.operation_id(), x.operation);
+        assert_eq!(proof.memory_id(), "memory");
+        assert!(matches!(
+            s.approval(
+                &k,
+                Command::Recover {
+                    operation: x.operation.clone(),
+                    transition: CompleteCommittedActivation
+                }
+            )
+            .await,
+            Err(Failure::Inconsistent)
+        ));
+        let db = Connection::open(database_path(&root)).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM audit_events WHERE event_type='approval.decided'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        db.execute("UPDATE approval_operations SET phase='settled'", [])
+            .unwrap();
+        assert!(matches!(
+            s.approval(&k, recover(&x)).await,
+            Err(Failure::Inconsistent)
+        ));
+    }
+    #[tokio::test]
+    async fn evidence_substitution_supersession_and_rejection() {
+        let mut f = BindingFixture::create("evidence-conflict");
+        opened_layout(&f, &f.binding());
+        let k = presented(&f);
+        let s = service(&mut f);
+        let first = show(&s, &k, candidate()).await;
+        let mut changed = first.clone();
+        changed.candidate.bytes.push(1);
+        assert!(matches!(
+            s.approval(&k, decide(&changed)).await,
+            Err(Failure::Stale)
+        ));
+        let mut c = candidate();
+        c.action = Choice::Reject;
+        let p = show(&s, &k, c).await;
+        assert!(matches!(
+            s.approval(&k, decide(&first)).await,
+            Err(Failure::Stale)
+        ));
+        let receipt = commit(&s, &k, &p).await;
+        assert_eq!(receipt.action, Choice::Reject);
+        assert!(matches!(
+            s.approval(&k, recover(&receipt)).await,
+            Err(Failure::Inconsistent)
+        ));
+        let mut forged = p.clone();
+        forged.candidate.action = Choice::Approve;
+        assert!(matches!(
+            s.approval(&k, decide(&forged)).await,
+            Err(Failure::Conflict)
+        ));
+        assert!(matches!(
+            s.approval(
+                &k,
+                Command::Decide {
+                    prompt: p,
+                    request: "other".into()
+                }
+            )
+            .await,
+            Err(Failure::Consumed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn evidence_new_repository_and_partial_schema() {
+        let mut f = empty_registry("approval-fresh");
+        let k = presented(&f);
+        let a = Arc::new(f.take_authority());
+        let s = PersonalRepositoryService::new(f.deployment().clone(), a.clone()).unwrap();
+        assert_eq!(
+            s.provision_personal_repository(&k).await,
+            Ok(PersonalRepositoryStatus::Ready)
+        );
+        let p = show(&s, &k, candidate()).await;
+        let r = commit(&s, &k, &p).await;
+        let base = f.deployment_root();
+        let db_path = setup_accounts(&f)
+            .query_row("SELECT database_ref FROM repositories", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        let db = Connection::open(base.join(db_path)).unwrap();
+        assert!(db
+            .execute("UPDATE approval_decisions SET request='bad'", [])
+            .is_err());
+        assert!(db
+            .execute("UPDATE approval_prompts SET status='pending'", [])
+            .is_err());
+        db.execute_batch("DROP INDEX approval_pending").unwrap();
+        assert!(s.approval(&k, recover(&r)).await.is_err());
+        assert!(s.inspect_personal_repository(&k).await.is_err());
+    }
+}

@@ -486,14 +486,16 @@ impl PasswordAuthority {
         let deployment = self.deployment.clone();
         let session = session.clone();
         self.executor
-            .submit(move || {
-                if sender.is_closed() {
-                    return;
-                }
-                let result = job(&state, deployment, session.expose_secret());
-                drop(lifetime);
-                let _ = sender.send(result);
-            })
+            .submit_completing(
+                move || {
+                    let result = job(&state, deployment, session.expose_secret());
+                    drop(lifetime);
+                    result
+                },
+                move |result| {
+                    let _ = sender.send(result);
+                },
+            )
             .map_err(|_| RepositoryAuthorizationError::AuthorityUnavailable)?;
         receiver
             .await

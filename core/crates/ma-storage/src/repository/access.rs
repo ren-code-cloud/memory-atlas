@@ -208,6 +208,38 @@ impl PersonalRepositoryService {
         &self,
         presented_session: &SessionSecret,
     ) -> Result<PersonalRepositoryStatus, RepositoryAccessError> {
+        self.run_personal(presented_session, None).await
+    }
+
+    /// Explicit human decision flow. Reuses the inspection admission, owner
+    /// confirmation and worker. A lost response can be retried by request ID.
+    pub async fn approval(
+        &self,
+        session: &SessionSecret,
+        command: Command,
+    ) -> Result<Outcome, Failure> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let job = ApprovalJob::Approval {
+            authority: self.authority.clone(),
+            session: session.clone(),
+            command,
+            reply,
+        };
+        match self.run_personal(session, Some(Box::new(job))).await {
+            Ok(PersonalRepositoryStatus::Ready) => rx.await.map_err(|_| Failure::Unavailable)?,
+            Ok(_)
+            | Err(
+                RepositoryAccessError::AuthenticationRequired | RepositoryAccessError::AccessDenied,
+            ) => Err(Failure::Unauthorized),
+            Err(_) => Err(Failure::Unavailable),
+        }
+    }
+
+    async fn run_personal(
+        &self,
+        presented_session: &SessionSecret,
+        approval: Option<Box<ApprovalJob>>,
+    ) -> Result<PersonalRepositoryStatus, RepositoryAccessError> {
         // A current Tokio runtime is required before any work is admitted.
         Handle::try_current().map_err(|_| RepositoryAccessError::ExecutionUnavailable)?;
         if self.runtime.is_closing() {
@@ -280,6 +312,7 @@ impl PersonalRepositoryService {
         let operation = self.runtime.submit(
             binding,
             Some(Inspection {
+                approval,
                 grant: Some(grant),
                 deadline,
                 _turn: turn.clone(),
@@ -460,5 +493,81 @@ fn map_runtime(error: RuntimeError) -> RepositoryAccessError {
         | RuntimeError::RuntimeStopping
         | RuntimeError::RuntimeClosed
         | RuntimeError::GenerationExhausted => Access::ExecutionUnavailable,
+    }
+}
+
+use ma_identity::approval_store::{Command, Failure, Outcome};
+pub(super) enum ApprovalJob {
+    Memory {
+        authority: Arc<PasswordAuthority>,
+        session: SessionSecret,
+        command: super::personal::Request,
+        reply: tokio::sync::oneshot::Sender<super::personal::Result<super::personal::Response>>,
+    },
+    Approval {
+        authority: Arc<PasswordAuthority>,
+        session: SessionSecret,
+        command: Command,
+        reply: tokio::sync::oneshot::Sender<Result<Outcome, Failure>>,
+    },
+}
+impl ApprovalJob {
+    pub(super) fn run(
+        self,
+        repo: &super::opening::OpenedRepository,
+        binding: &ma_identity::VerifiedRepositoryBinding,
+    ) {
+        match self {
+            Self::Approval {
+                authority,
+                session,
+                command,
+                reply,
+            } if !reply.is_closed() => {
+                let _ = reply.send(repo._lock._guard.execute(
+                    &authority,
+                    &session,
+                    binding,
+                    repo.identity().workspace_id(),
+                    command,
+                ));
+            }
+            Self::Memory {
+                authority,
+                session,
+                command,
+                reply,
+            } if !reply.is_closed() => {
+                let _ = reply.send(super::personal::run(
+                    repo, binding, &authority, &session, command,
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+impl PersonalRepositoryService {
+    /// Run one authenticated memory operation on the existing owner worker.
+    pub async fn memory(
+        &self,
+        session: &SessionSecret,
+        command: super::personal::Request,
+    ) -> super::personal::Result<super::personal::Response> {
+        use super::personal::Error;
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let job = ApprovalJob::Memory {
+            authority: self.authority.clone(),
+            session: session.clone(),
+            command,
+            reply,
+        };
+        match self.run_personal(session, Some(Box::new(job))).await {
+            Ok(PersonalRepositoryStatus::Ready) => rx.await.map_err(|_| Error::Unavailable)?,
+            Ok(_)
+            | Err(
+                RepositoryAccessError::AuthenticationRequired | RepositoryAccessError::AccessDenied,
+            ) => Err(Error::Denied),
+            Err(_) => Err(Error::Unavailable),
+        }
     }
 }

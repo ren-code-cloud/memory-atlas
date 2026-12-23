@@ -68,6 +68,24 @@ fn classify_legacy(conn: &Connection) -> Result<SchemaCompatibility, RepositoryE
 /// fully valid singleton identity row.
 fn classify_foundation(conn: &Connection) -> Result<SchemaCompatibility, RepositoryError> {
     let reference = foundation_reference()?;
+    // Select only complete trusted baselines. Partial extensions and extra
+    // objects still fail the full structural comparison below.
+    if conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='approval_views')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )? {
+        for sql in ma_identity::approval_store::evidence_ddl() {
+            reference.execute_batch(&sql)?;
+        }
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='personal_revisions')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            reference.execute_batch(super::personal::SCHEMA)?;
+        }
+    }
     if !schemas_match(conn, &reference)? {
         return Ok(SchemaCompatibility::Invalid);
     }

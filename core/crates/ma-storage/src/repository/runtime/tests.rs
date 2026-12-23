@@ -1885,3 +1885,41 @@ async fn setup_two_users_can_only_create_their_own_repository() {
     assert_ne!(ids[0], ids[1]);
     assert!(service.shutdown().await);
 }
+
+#[tokio::test]
+async fn evidence_two_owners_and_revocation() {
+    use crate::repository::PersonalRepositoryService;
+    use ma_identity::approval_store::*;
+    let mut f = BindingFixture::create("approval-two");
+    let b = f.binding();
+    layout_for(&f, &b, f.user_id());
+    let first = SessionSecret::from_presented(f.session_secret()).unwrap();
+    let second = stage_second_account(&mut f, "approval-other");
+    layout_for(&f, &second.binding, &second.owner);
+    let auth = Arc::new(f.take_authority());
+    let s = PersonalRepositoryService::new(f.deployment().clone(), auth.clone()).unwrap();
+    let c = Candidate::new("p", 1, "m", vec![5], Choice::Approve).unwrap();
+    let Outcome::Presented(prompt) = s
+        .approval(&first, Command::Present(c.clone()))
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    s.approval(&second.secret, Command::Present(c))
+        .await
+        .unwrap();
+    let cmd = Command::Decide {
+        prompt,
+        request: "other".into(),
+    };
+    assert!(matches!(
+        s.approval(&second.secret, cmd.clone()).await,
+        Err(Failure::Stale)
+    ));
+    auth.logout(first.expose_secret()).unwrap();
+    assert!(matches!(
+        s.approval(&first, cmd).await,
+        Err(Failure::Unauthorized)
+    ));
+}

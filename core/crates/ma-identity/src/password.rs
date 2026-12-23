@@ -355,9 +355,12 @@ impl PasswordAuthority {
     ) -> Result<BootstrapOutcome, IdentityError> {
         let state = Arc::clone(&self.state);
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        self.executor.submit(move || {
-            let _ = sender.send(bootstrap_in_worker(&state, request));
-        })?;
+        self.executor.submit_completing(
+            move || bootstrap_in_worker(&state, request),
+            move |result| {
+                let _ = sender.send(result);
+            },
+        )?;
         receiver
             .await
             .map_err(|_| IdentityError::PasswordExecutionFailed)?
@@ -396,9 +399,12 @@ impl PasswordAuthority {
         let email = email.to_owned();
         let password = Zeroizing::new(password.to_owned());
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        self.executor.submit(move || {
-            let _ = sender.send(authenticate_in_worker(&state, &email, &password));
-        })?;
+        self.executor.submit_completing(
+            move || authenticate_in_worker(&state, &email, &password),
+            move |result| {
+                let _ = sender.send(result);
+            },
+        )?;
         receiver
             .await
             .map_err(|_| IdentityError::PasswordExecutionFailed)?
@@ -618,7 +624,7 @@ fn bootstrap_in_worker(
 /// queued, can never exceed the configured capacity. A caller that cannot
 /// submit receives a controlled overload error. A submitted job keeps its
 /// capacity until it finishes, even if the caller drops the result handle or
-/// the job panics.
+/// the job panics, and its slot is returned before its result is published.
 pub struct PasswordExecutor {
     inner: Arc<ExecutorInner>,
     threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
@@ -634,6 +640,26 @@ struct ExecutorState {
     jobs: VecDeque<Box<dyn FnOnce() + Send + 'static>>,
     outstanding: usize,
     closed: bool,
+}
+
+impl ExecutorInner {
+    fn lock_state(&self) -> MutexGuard<'_, ExecutorState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Returns one admission slot. Called exactly once per submitted job, by
+    /// that job's wrapper, before the job's result is published.
+    fn release_one(&self) {
+        let mut state = self.lock_state();
+        state.outstanding = state
+            .outstanding
+            .checked_sub(1)
+            .expect("executor admission is released exactly once");
+        drop(state);
+        self.ready.notify_all();
+    }
 }
 
 impl PasswordExecutor {
@@ -689,13 +715,22 @@ impl PasswordExecutor {
         self.submit(job)?.wait()
     }
 
-    /// Submits one job without waiting.
-    pub fn submit<F, T>(&self, job: F) -> Result<PasswordJob<T>, IdentityError>
+    /// Submits one job whose result is published through a caller-supplied
+    /// completion callback.
+    ///
+    /// The callback runs on the worker after this job's admission slot has been
+    /// returned. An async caller waiting on a nested channel therefore never
+    /// observes completion while the job still consumes capacity.
+    pub(crate) fn submit_completing<F, T, C>(
+        &self,
+        job: F,
+        complete: C,
+    ) -> Result<(), IdentityError>
     where
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
+        C: FnOnce(T) + Send + 'static,
     {
-        let (sender, receiver) = mpsc::channel();
         {
             let mut state = self.lock_state();
             if state.closed {
@@ -705,14 +740,32 @@ impl PasswordExecutor {
                 return Err(IdentityError::WorkerCapacityUnavailable);
             }
             state.outstanding += 1;
+            let inner = Arc::clone(&self.inner);
             state.jobs.push_back(Box::new(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                // Return this job's admission slot before its completion becomes
+                // observable, so a caller that receives the result can submit
+                // again. Exactly one release per submitted job, on every path.
+                inner.release_one();
                 if let Ok(value) = outcome {
-                    let _ = sender.send(value);
+                    complete(value);
                 }
             }));
         }
         self.inner.ready.notify_one();
+        Ok(())
+    }
+
+    /// Submits one job without waiting.
+    pub fn submit<F, T>(&self, job: F) -> Result<PasswordJob<T>, IdentityError>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        let (sender, receiver) = mpsc::channel();
+        self.submit_completing(job, move |value| {
+            let _ = sender.send(value);
+        })?;
         Ok(PasswordJob { receiver })
     }
 
@@ -773,17 +826,9 @@ fn worker_loop(inner: Arc<ExecutorInner>) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         };
-        // The job wrapper catches panics itself. Capacity is returned only
-        // after the work is finished.
+        // The job wrapper returns its admission slot before publishing the
+        // result; the worker only runs jobs.
         job();
-        {
-            let mut state = inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            state.outstanding -= 1;
-        }
-        inner.ready.notify_all();
     }
 }
 

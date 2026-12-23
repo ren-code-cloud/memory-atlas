@@ -156,6 +156,9 @@ fn worker_loop(
                         if let Some(gate) = gate {
                             gate.enter(WorkerPhase::AfterOpen);
                         }
+                        if let Some(job) = inspection.and_then(|i| i.approval) {
+                            job.run(&repository, &binding);
+                        }
                         opened = Some(repository);
                         association_binding = Some(binding);
                         let _ = events.send(RuntimeEvent::Worker(WorkerEvent::Opened {
@@ -185,7 +188,11 @@ fn worker_loop(
                 }
                 let result = match (opened.as_mut(), association_binding.as_ref()) {
                     (Some(repository), Some(binding)) => {
-                        repository.inspect_reused(binding, deployment)
+                        repository.inspect_reused(binding, deployment).map(|()| {
+                            if let Some(job) = inspection.and_then(|i| i.approval) {
+                                job.run(repository, binding);
+                            }
+                        })
                     }
                     _ => Err(RepositoryError::LockUnavailable),
                 };

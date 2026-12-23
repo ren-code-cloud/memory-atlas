@@ -43,7 +43,7 @@ pub struct OpenedRepository {
     connection: Connection,
     identity: VerifiedRepositoryIdentity,
     /// Held for the lifetime of the value; only ever dropped.
-    _lock: RepositoryWriterLock,
+    pub(super) _lock: RepositoryWriterLock,
 }
 
 impl OpenedRepository {

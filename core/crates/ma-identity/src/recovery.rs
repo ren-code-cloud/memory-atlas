@@ -1,3 +1,5 @@
+#[path = "approval_store.rs"]
+pub mod approval_store;
 use ma_domain::{ContentHash, DecisionAction, PrincipalId, ProposalId, ProposalVersion};
 
 /// Recovery transitions a restricted proof may authorize.
@@ -10,9 +12,7 @@ pub enum RecoveryTransition {
 /// Restricted proof bound to one independently verified committed operation.
 ///
 /// Private fields and no public constructor. It is not a general
-/// authorization token and cannot authorize a new decision. Independent
-/// verification is a later approved specification. This type records the
-/// intended binding without pretending that a verifier exists.
+/// authorization token and cannot authorize a new decision. The approval store verifies independent evidence before issuance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryProof {
     repository_identity: String,

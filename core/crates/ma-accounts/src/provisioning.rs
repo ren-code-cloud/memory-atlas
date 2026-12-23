@@ -195,3 +195,42 @@ impl AccountsStore {
         Ok(())
     }
 }
+
+/// Keeps account changes serialized until the repository transaction finishes.
+/// No SQL handle or session credential crosses this boundary.
+pub struct DecisionFence<'a> {
+    tx: rusqlite::Transaction<'a>,
+    session: String,
+}
+impl DecisionFence<'_> {
+    pub fn session_id(&self) -> &str {
+        &self.session
+    }
+    pub fn still_live(&self, secret: &str) -> bool {
+        current(&self.tx, secret, &now_timestamp()).is_ok_and(|s| s.session_id == self.session)
+    }
+}
+impl AccountsStore {
+    pub fn decision_fence(
+        &mut self,
+        secret: &str,
+        repository: &str,
+        owner: &str,
+        principal: &str,
+    ) -> Result<DecisionFence<'_>, AccountsError> {
+        let tx = self
+            .connection_mut()
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let user = current(&tx, secret, &now_timestamp())?;
+        let root = format!("repositories/{repository}");
+        if user.user_id!=owner || user.principal_id!=principal || !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM repositories WHERE repository_id=?1 AND owner_id=?2 AND kind='user' AND provisioning_state='active' AND activated_at IS NOT NULL AND root_ref=?3 AND database_ref=?4)",
+            params![repository,owner,root,format!("{root}/.state/repository.sqlite3")],|r|r.get::<_,bool>(0))? {
+            return Err(AccountsError::AuthenticationFailed)
+        }
+        Ok(DecisionFence {
+            tx,
+            session: user.session_id,
+        })
+    }
+}

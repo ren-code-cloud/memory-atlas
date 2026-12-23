@@ -478,13 +478,7 @@ fn executor_bounds_concurrency_and_releases_capacity() {
     release.send(()).expect("release two");
     assert_eq!(first.wait().expect("first result"), 1);
     assert_eq!(second.wait().expect("second result"), 2);
-    // Capacity is returned by the worker after the result is delivered.
-    for _ in 0..100 {
-        if executor.available() == 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    // Capacity is released before each result is delivered.
     assert_eq!(executor.available(), 2);
 
     assert!(PasswordExecutor::new(0).is_err());
@@ -560,6 +554,76 @@ fn executor_runs_jobs_off_the_calling_thread() {
         .unwrap_or_default()
         .starts_with("ma-password"));
     assert_ne!(caller, worker);
+}
+
+#[test]
+fn executor_completion_orders_before_capacity_release() {
+    let executor = PasswordExecutor::new(1).expect("executor");
+    for expected in 0..500u32 {
+        let job = executor.submit(move || expected).expect("submit");
+        assert_eq!(job.wait().expect("result"), expected);
+        // No retry loop: observing the result implies the slot is already free.
+        assert_eq!(
+            executor.available(),
+            1,
+            "capacity must be released before the result is observable"
+        );
+    }
+    assert_eq!(executor.outstanding(), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn executor_async_completion_orders_before_capacity_release() {
+    let root = TestRoot::create("async-completion-order");
+    let deployment = DeploymentRoot::for_test(root.path());
+    let authority = PasswordAuthority::initialize(&deployment).expect("initialize");
+    bootstrap(&authority);
+    for _ in 0..20 {
+        authority
+            .authenticate_async("ada@example.test", PASS)
+            .await
+            .expect("authentication");
+        assert_eq!(
+            authority.test_outstanding(),
+            0,
+            "async completion must observe released capacity"
+        );
+    }
+}
+
+#[test]
+fn executor_capacity_accounting_returns_exactly_to_capacity() {
+    let executor = PasswordExecutor::new(2).expect("executor");
+    for _ in 0..50 {
+        let first = executor.submit(|| 1u8).expect("submit");
+        let second = executor.submit(|| 2u8).expect("submit");
+        assert_eq!(first.wait().unwrap() + second.wait().unwrap(), 3);
+        assert_eq!(
+            executor.available(),
+            2,
+            "no leaked or double-released slots"
+        );
+    }
+    assert_eq!(executor.outstanding(), 0);
+}
+
+#[test]
+fn executor_drop_joins_work_without_deadlock() {
+    let executor = PasswordExecutor::new(1).expect("executor");
+    let finished = Arc::new(Mutex::new(false));
+    let flag = Arc::clone(&finished);
+    let job = executor
+        .submit(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            *flag.lock().expect("lock") = true;
+        })
+        .expect("submit");
+    drop(job);
+    drop(executor);
+    assert!(
+        *finished.lock().expect("lock"),
+        "shutdown joined the worker after the job finished"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1013,14 +1077,7 @@ async fn async_authentication_reports_controlled_overload() {
     );
     release.send(()).expect("release blocker");
     blocker.wait().expect("blocker finished");
-    // The worker sends its result before it returns the permit, so wait for
-    // the capacity counter to settle before submitting again.
-    for _ in 0..1000 {
-        if authority.test_outstanding() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
+    // The worker returns its permit before the result is delivered.
     assert_eq!(authority.test_outstanding(), 0);
     authority
         .authenticate_async("ada@example.test", PASS)

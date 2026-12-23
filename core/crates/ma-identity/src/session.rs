@@ -317,9 +317,12 @@ impl PasswordAuthority {
     {
         let state = std::sync::Arc::clone(&self.state);
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        self.executor.submit(move || {
-            let _ = sender.send(job(&state));
-        })?;
+        self.executor.submit_completing(
+            move || job(&state),
+            move |result| {
+                let _ = sender.send(result);
+            },
+        )?;
         receiver
             .await
             .map_err(|_| IdentityError::PasswordExecutionFailed)?

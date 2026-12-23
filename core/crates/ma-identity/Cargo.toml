@@ -12,8 +12,10 @@ tokio = { workspace = true, features = ["sync"] }
 sha2.workspace = true
 getrandom.workspace = true
 
-[dev-dependencies]
 rusqlite.workspace = true
+fs2.workspace = true
+
+[dev-dependencies]
 tokio.workspace = true
 
 [lints]

@@ -176,6 +176,7 @@ mod repository;
 // Opaque, consistency-proven identity, validated physical paths and the held
 // writer lock. Fields and constructors stay private; only the closed
 // construction surface is public.
+pub use repository::personal;
 pub use repository::{
     OpenedRepository, PersonalRepositoryService, PersonalRepositoryStatus, RepositoryAccessError,
     RepositoryRuntimeSnapshot, RepositoryWriterLock, ValidatedRepositoryPaths,

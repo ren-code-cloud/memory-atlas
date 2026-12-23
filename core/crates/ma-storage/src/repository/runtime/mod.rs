@@ -204,6 +204,7 @@ pub(super) struct AdmissionReservation {
 /// Command-local grant. Only the service holds the matching receiver.
 /// The turn remains charged until synchronous work ends, even on cancellation.
 pub(super) struct Inspection {
+    pub(super) approval: Option<Box<super::access::ApprovalJob>>,
     pub(super) grant: Option<tokio::sync::oneshot::Sender<mpsc::SyncSender<()>>>,
     pub(super) deadline: Instant,
     pub(super) _turn: Arc<super::access::Turn>,

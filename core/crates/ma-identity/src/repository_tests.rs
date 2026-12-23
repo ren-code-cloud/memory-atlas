@@ -778,3 +778,12 @@ async fn r1_03_cross_deployment_isolation() {
     assert!(binding.is_bound_to_deployment(first.authority().data_root()));
     assert!(!binding.is_bound_to_deployment(second.authority().data_root()));
 }
+
+#[tokio::test]
+async fn evidence_rollback_at_every_write() {
+    let mut fixture = Fixture::create("approval-faults");
+    let owner = fixture.user_id.clone();
+    fixture.seed(&owner, &RepositorySeed::active(REPOSITORY_ID));
+    let binding = active_binding(fixture.resolve(AUDIENCE).await.unwrap());
+    crate::approval_store::rollback_probes(&binding);
+}

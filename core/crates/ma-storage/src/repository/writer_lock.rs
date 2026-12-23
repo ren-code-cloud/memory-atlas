@@ -18,10 +18,8 @@
 //! identical is not detectable, notably on platforms without inode identity.
 //! No race-free guarantee is claimed.
 
-use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-use fs2::FileExt;
 use ma_identity::DeploymentRoot;
 #[cfg(test)]
 use ma_identity::VerifiedRepositoryBinding;
@@ -30,7 +28,7 @@ use super::paths::{
     canonical, validate_repository_paths, verified_component, Expected, PhysicalIdentity,
 };
 use super::RepositoryError;
-use crate::lock::WriterGuard;
+use ma_identity::approval_store::WriterLease as WriterGuard;
 
 /// The fixed lock location inside a validated repository state directory.
 const LOCKS_DIRECTORY: &str = "locks";
@@ -47,7 +45,7 @@ pub struct RepositoryWriterLock {
     /// The successful post-acquisition identity evidence. Retained, never
     /// replaced by newly observed evidence.
     physical: PhysicalSnapshot,
-    _guard: WriterGuard,
+    pub(super) _guard: WriterGuard,
 }
 
 impl RepositoryWriterLock {
@@ -198,34 +196,20 @@ fn acquire_inner(
     let before = PhysicalSnapshot::capture(&paths, &lock_path)?;
 
     // B10/B14: open the existing file only. No create, no truncate.
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .map_err(|error| match error.kind() {
+    let guard = WriterGuard::acquire(binding.lease_source(), deployment).map_err(|error| {
+        match error.kind() {
             std::io::ErrorKind::NotFound => {
                 super::paths::path_error(super::paths::PathValidationError::MissingComponent)
             }
+            std::io::ErrorKind::WouldBlock => RepositoryError::WriterBusy,
             _ => RepositoryError::LockUnavailable,
-        })?;
-
-    // B10: exclusive, nonblocking. Contention stays distinct from failure.
-    match file.try_lock_exclusive() {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-            return Err(RepositoryError::WriterBusy)
         }
-        Err(_) => return Err(RepositoryError::LockUnavailable),
-    }
-
-    // B12: the guard owns the file from here, so every later error releases it.
+    })?;
     let acquired = PhysicalIdentity::from_metadata(
-        &file
+        &guard
             .metadata()
             .map_err(|_| RepositoryError::LockUnavailable)?,
     );
-    let guard = WriterGuard::from_locked_file(file);
-
     hook(&lock_path);
 
     // B11: the acquired file must still be the validated lock file.

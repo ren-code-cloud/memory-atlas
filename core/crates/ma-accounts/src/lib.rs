@@ -78,7 +78,7 @@ pub use password::{
     MAX_ARGON2_ITERATIONS, MAX_ARGON2_MEMORY_KIB, MAX_ARGON2_PARALLELISM, MAX_PHC_BYTES,
     PASSWORD_MAX_BYTES, PASSWORD_MAX_CHARS, PASSWORD_MIN_CHARS,
 };
-pub use provisioning::{ActivationEvidence, RepositoryReservation};
+pub use provisioning::{ActivationEvidence, DecisionFence, RepositoryReservation};
 pub use rate_limit::{
     delay_after_threshold, progressive_delay_seconds, AuthenticationReservation, AUTHENTICATION_WINDOW_SECONDS,
     RateLimitReservation, MAX_PROGRESSIVE_DELAY_SECONDS,

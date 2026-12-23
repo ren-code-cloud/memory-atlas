@@ -11,6 +11,7 @@ mod compatibility;
 mod identity;
 mod opening;
 mod paths;
+pub mod personal;
 mod provisioning;
 mod runtime;
 mod schema_v2;

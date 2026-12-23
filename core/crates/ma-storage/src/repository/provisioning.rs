@@ -12,6 +12,7 @@ use std::path::Path;
 /// Only these two trusted types may supply identity to the shared checks.
 /// Runtime inspection still requires an active VerifiedRepositoryBinding.
 pub(super) trait RepositoryPair: sealed::Sealed {
+    fn lease_source(&self) -> ma_identity::approval_store::LeaseSource<'_>;
     fn repository_id(&self) -> &str;
     fn owner_user_id(&self) -> &str;
     fn owner_principal_id(&self) -> &str;
@@ -26,6 +27,9 @@ mod sealed {
     impl Sealed for ma_identity::ProvisioningGrant {}
 }
 impl RepositoryPair for VerifiedRepositoryBinding {
+    fn lease_source(&self) -> ma_identity::approval_store::LeaseSource<'_> {
+        ma_identity::approval_store::LeaseSource::Active(self)
+    }
     fn repository_id(&self) -> &str {
         self.repository_id()
     }
@@ -49,6 +53,9 @@ impl RepositoryPair for VerifiedRepositoryBinding {
     }
 }
 impl RepositoryPair for ProvisioningGrant {
+    fn lease_source(&self) -> ma_identity::approval_store::LeaseSource<'_> {
+        ma_identity::approval_store::LeaseSource::Setup(self)
+    }
     fn repository_id(&self) -> &str {
         self.repository_id()
     }

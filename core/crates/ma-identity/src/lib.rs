@@ -387,6 +387,7 @@ mod password;
 mod persistence;
 mod principal;
 mod recovery;
+pub use recovery::approval_store;
 mod repository;
 mod reservations;
 mod session;

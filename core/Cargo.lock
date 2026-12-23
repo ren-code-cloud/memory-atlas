@@ -1063,6 +1063,7 @@ version = "0.1.0"
 name = "ma-identity"
 version = "0.1.0"
 dependencies = [
+ "fs2",
  "getrandom 0.3.4",
  "ma-accounts",
  "ma-domain",
