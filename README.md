@@ -46,6 +46,19 @@ Once you've [connected an assistant](#connect-an-assistant), try this in a new c
 
 Look for an answer mentioning support coverage and **Friday website launch**. If plans change, ask the assistant to propose a new note. Open **Proposals** to review it, then reject the draft or approve and publish it.
 
+## Do I need an AI model?
+
+**You can write, approve and search notes by keyword without a model.** An embedding model helps you find a note even when you don't remember its exact wording. It turns text into numbers so Memory Atlas can compare the meaning of a question with your notes.
+
+| What you want to do | What you need |
+| --- | --- |
+| Find the word “Friday” in a note | The [basic installation](#install-locally) |
+| Find the Friday note by asking “When will someone be available to help customers?” | [Search by meaning](#enable-search-by-meaning) with a local embedding model |
+| Combine exact words and meaning in one search | The same embedding setup, then choose **Hybrid** |
+| Ask an assistant to search or suggest drafts | An [MCP connection](#connect-an-assistant) and a chat model that can call tools. Keyword searches still work without embeddings. |
+
+The embedding model handles comparisons. Your chat assistant writes answers. You can use search by meaning in the browser without connecting a chat assistant.
+
 ## Install locally
 
 This development setup runs the personal app with keyword search. You need Bash on Linux or Windows Subsystem for Linux (WSL), stable Rust with Cargo, Node.js 24 and pnpm 11.1.1. You can try it without an AI model or a separate database server.
@@ -85,6 +98,42 @@ pnpm dev --host 127.0.0.1 --port 9003 --strictPort
 ~~~
 
 Open [Memory Atlas](http://127.0.0.1:9003), sign in and [create your first memory](#your-first-memory). To stop, press Ctrl+C in both terminals. Next time, repeat only steps 3 and 4.
+
+## Enable search by meaning
+
+This optional setup adds **Ollama**, which runs the embedding model, a Python worker that sends it text, and a LanceDB index that stores the results for fast searches. The first build and model download require internet access and several gigabytes of free disk space. The index grows as you add notes.
+
+1. **Finish the basic installation** and save the Friday example. Stop both terminals with Ctrl+C. Keep your existing data folder and account.
+2. **Install Ollama, Python 3.12 and uv.** These commands assume Ollama is running in the same Linux or WSL environment as Memory Atlas. If Ollama runs on Windows, first check that it's reachable from WSL at the address below.
+3. **Download the model and prepare the worker.** Run these commands from the project folder in Bash.
+
+   ~~~bash
+   ollama pull nomic-embed-text
+   curl -fsS http://127.0.0.1:11434/api/tags
+   (cd ai && uv sync --locked --python 3.12)
+   ~~~
+
+   Check that the response lists `nomic-embed-text`. If the address is unreachable, start Ollama in the same environment before continuing.
+
+4. **Start the app with indexing enabled.** The [startup script](tools/start-dev.sh) builds the Rust server with `vector-index` and starts the worker, server and web app. Run this block in Bash. It generates a private token for communication between the worker and server.
+
+   ~~~bash
+   export MA_PYTHON="$PWD/ai/.venv/bin/python"
+   export MA_OLLAMA_GATEWAY=127.0.0.1
+   export AI_INTERNAL_TOKEN="$("$MA_PYTHON" -c 'import secrets; print(secrets.token_hex(32))')"
+   bash tools/start-dev.sh --build --with-frontend --no-relay --relay-port 11434 \
+     --data-root "$HOME/.memory-atlas/personal"
+   ~~~
+
+5. **Test the result.** Open [Search in the app](http://127.0.0.1:9003), select **Search**, choose **Semantic** and try the customer support question above. Indexing runs in the background. If the note is missing, try **Keyword** with `Friday` and check the [worker health endpoint](http://127.0.0.1:14320/healthz). A healthy worker alone doesn't confirm the model is reachable.
+
+Stop the services with `bash tools/start-dev.sh --stop`. On later starts, repeat step 4 without `--build`. Keep Ollama running when using semantic search.
+
+### Before adding real notes
+
+- **Model compatibility.** The [indexing worker](core/crates/ma-server/src/indexing_worker.rs) expects `nomic-embed-text` with 768 dimensions. Changing only the Ollama model name can break search. A model change requires compatible server settings and reindexing existing notes.
+- **Privacy.** This setup sends note text and search queries to local Ollama. A connected chat assistant may separately send retrieved notes to its provider. Keep passwords, API keys and customer secrets out of notes.
+- **Backups.** Stop the services before copying your entire data folder to a private backup location. The default in this guide is `$HOME/.memory-atlas/personal`. Keep the Markdown notes and SQLite files together. The search index alone cannot restore your notes or account.
 
 ## Connect an assistant
 
@@ -166,7 +215,7 @@ Use `POST /api/v1/memories/search` for search and `POST /api/v1/memories` to pre
 
 ## Project status and development
 
-The personal app is under active development. Cursor and VS Code still need end-to-end verification in their graphical interfaces. Some files are currently local to the working tree. Check that your copy includes [ma-mcp](core/crates/ma-server/src/bin/ma-mcp.rs) and the personal API contract before starting.
+The personal app is under active development. Cursor and VS Code still need end-to-end verification in their graphical interfaces.
 
 - [Rust core](core/crates/) handles accounts, access, approvals and storage. Markdown files hold published notes. SQLite tracks accounts and operational details. Run `cargo test --locked --workspace` in `core/`.
 - [Web app](apps/web/) provides the React interface. Run `pnpm test:frontend` or `pnpm build` from the project root.
