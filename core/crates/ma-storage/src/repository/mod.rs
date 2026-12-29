@@ -9,12 +9,15 @@ mod access;
 mod audit;
 mod compatibility;
 mod identity;
+pub mod indexing;
 mod opening;
 mod paths;
 pub mod personal;
+pub mod projects;
 mod provisioning;
 mod runtime;
 mod schema_v2;
+mod search;
 mod verification;
 mod writer_lock;
 
@@ -27,6 +30,8 @@ pub use writer_lock::RepositoryWriterLock;
 
 #[cfg(test)]
 mod access_tests;
+#[cfg(test)]
+mod agent_tests;
 #[cfg(test)]
 mod tests;
 

@@ -1,0 +1,805 @@
+openapi: 3.1.0
+info:
+  title: Memory Atlas personal REST API
+  version: 1.0.0
+  description: >
+    Authenticated personal API for the standalone Rust runtime (MVP-02B).
+    Markdown is canonical. SQLite holds accounts and repository metadata,
+    and SQLite FTS5 provides keyword retrieval. No PostgreSQL is required.
+servers:
+  - url: http://127.0.0.1:9013
+    description: Loopback standalone runtime
+security:
+  - sessionCookie: []
+paths:
+  /health:
+    get:
+      summary: Liveness
+      security: []
+      responses:
+        "200":
+          description: The runtime is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  service: { type: string, const: memory-atlas }
+  /ready:
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200":
+          description: Ready
+        "503":
+          description: Draining or repository runtime stopped
+  /api/v1/repository:
+    get:
+      summary: Inspect the authenticated owner's personal repository
+      responses:
+        "200":
+          description: Repository status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/repository/provision:
+    post:
+      summary: Explicitly provision the authenticated owner's repository
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      responses:
+        "200":
+          description: Provisioned or existing status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RepositoryView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/memories:
+    get:
+      summary: List active memories, newest page by stable memory id
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string, enum: [project, workspace] } }
+      responses:
+        "200":
+          description: Bounded page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListEnvelope" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      summary: Prepare a creation proposal, nothing durable yet
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRequest" }
+      responses:
+        "201":
+          description: Prepared proposal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalView" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+  /api/v1/memories/search:
+    post:
+      summary: Search memories (keyword default; semantic and hybrid when available)
+      description: >
+        Keyword mode is the default FTS5 path. Semantic mode answers 503
+        temporarily_unavailable when the semantic leg is unavailable, never an
+        empty 200. Hybrid mode degrades to keyword results with degraded=true
+        and never labels keyword results semantic.
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SearchRequest" }
+      responses:
+        "200":
+          description: Verified results
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchEnvelope" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/context/compile:
+    post:
+      summary: Compile a bounded context package from verified retrieval
+      description: >
+        Retrieval runs through the same search stack and filters as
+        /api/v1/memories/search; mode defaults to hybrid. Semantic-only
+        requests answer 503 temporarily_unavailable when the semantic leg
+        is unavailable, never an empty 200. Hybrid degradation propagates
+        into meta.degraded with uncertainty code degraded_retrieval.
+        Content is re-read from canonical storage after retrieval. The
+        rendered package never exceeds the resolved character budget:
+        budgetChars defaults to 12000 and clamps to 24000; when
+        budgetTokens is present it takes precedence and the character
+        budget becomes budgetTokens*4 (same 24000 clamp). maxItems
+        defaults to 8, clamps to 25, and 0 is invalid. estimatedTokens is
+        a heuristic ceil(usedChars/4) estimate, not an exact tokenizer
+        count. No confidence score is invented for context items.
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContextRequest" }
+      responses:
+        "200":
+          description: Bounded context package
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContextPackage" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/memories/{memory}:
+    get:
+      summary: Read one active authorized memory
+      parameters:
+        - $ref: "#/components/parameters/Memory"
+      responses:
+        "200":
+          description: Verified detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemoryDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/memories/{memory}/history/{revision}:
+    get:
+      summary: Read one authorized historical revision
+      parameters:
+        - $ref: "#/components/parameters/Memory"
+        - { name: revision, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Verified detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemoryDetail" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/memories/{memory}/edit:
+    post:
+      summary: Prepare an edit proposal
+      parameters:
+        - $ref: "#/components/parameters/Memory"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditRequest" }
+      responses:
+        "201":
+          description: Prepared proposal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalView" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/memories/{memory}/archive:
+    post:
+      summary: Prepare an archive proposal
+      parameters:
+        - $ref: "#/components/parameters/Memory"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ArchiveRequest" }
+      responses:
+        "201":
+          description: Prepared proposal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalView" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/memories/{memory}/restore:
+    post:
+      summary: Prepare a restore proposal
+      parameters:
+        - $ref: "#/components/parameters/Memory"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RestoreRequest" }
+      responses:
+        "201":
+          description: Prepared proposal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalView" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/graph:
+    get:
+      summary: Memories plus relationships for the dashboard, bounded to 1,000
+      parameters:
+        - { name: projectId, in: query, schema: { type: string } }
+        - { name: scope, in: query, schema: { type: string, enum: [project, workspace] } }
+      responses:
+        "200":
+          description: Graph envelope
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GraphEnvelope" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/index:
+    get:
+      summary: Read-only derived index consistency report
+      responses:
+        "200":
+          description: Index report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/index/rebuild:
+    post:
+      summary: Initialize or rebuild the derived FTS5 index from verified Markdown
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      responses:
+        "200":
+          description: Index report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IndexView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/proposals/{token}:
+    get:
+      summary: Inspect one prepared change
+      parameters:
+        - $ref: "#/components/parameters/Token"
+      responses:
+        "200":
+          description: Proposal view
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProposalView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/proposals/{token}/present:
+    post:
+      summary: Create the one-use approval challenge
+      parameters:
+        - $ref: "#/components/parameters/Token"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PresentRequest" }
+      responses:
+        "200":
+          description: Exact presentation to show a human
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PresentResponse" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/proposals/{token}/decide:
+    post:
+      summary: Commit the human approval or rejection
+      parameters:
+        - $ref: "#/components/parameters/Token"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecideRequest" }
+      responses:
+        "200":
+          description: Committed decision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecideResponse" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Expired" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/proposals/{token}/publish:
+    post:
+      summary: Publish an approved proposal through committed settlement
+      parameters:
+        - $ref: "#/components/parameters/Token"
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      responses:
+        "200":
+          description: Published memory
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/operations/{operation}/resume:
+    post:
+      summary: Resume a committed publication, idempotent when settled
+      parameters:
+        - { name: operation, in: path, required: true, schema: { type: string, maxLength: 128 } }
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/Csrf"
+      responses:
+        "200":
+          description: Published memory
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedResponse" }
+        "400": { $ref: "#/components/responses/Invalid" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ma_local_session
+      description: >
+        Loopback HTTP mode. In secure mode the cookie is __Host-ma_session.
+        Non-GET requests also need Origin and x-csrf-token.
+  parameters:
+    Memory:
+      name: memory
+      in: path
+      required: true
+      schema: { type: string }
+    Token:
+      name: token
+      in: path
+      required: true
+      schema: { type: string }
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      schema: { type: string }
+    Csrf:
+      name: x-csrf-token
+      in: header
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+  responses:
+    Invalid:
+      description: Malformed request or out of bounds
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, invalid or revoked session
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Foreign owner, origin or CSRF rejection
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Unknown memory, revision or token
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Stale revision, wrong state or conflicting replay
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Expired:
+      description: Approval challenge expired
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooLarge:
+      description: Body over 256 KiB
+    Unavailable:
+      description: Worker capacity, storage or repository runtime unavailable
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string }
+        message: { type: string }
+    RepositoryView:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [not_provisioned, provisioning, ready, provisioning_failed]
+    RelationshipView:
+      type: object
+      required: [targetMemoryId, kind]
+      properties:
+        targetMemoryId: { type: string }
+        kind: { type: string }
+        note: { type: [string, "null"] }
+    MemorySummary:
+      type: object
+      required: [id, title, summary, knowledgeType, importance, confidence, tags, featureIds, scope, lifecycle, revision, createdAt, updatedAt, origin]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        knowledgeType: { type: string }
+        importance: { type: string }
+        confidence: { type: number }
+        tags: { type: array, items: { type: string } }
+        featureIds: { type: array, items: { type: string } }
+        scope: { type: string, enum: [project, workspace] }
+        projectId: { type: [string, "null"] }
+        lifecycle: { type: string }
+        revision: { type: integer }
+        createdAt: { type: string }
+        updatedAt: { type: string }
+        origin: { type: string }
+    MemoryDetail:
+      allOf:
+        - $ref: "#/components/schemas/MemorySummary"
+        - type: object
+          required: [content, integrity, relationships]
+          properties:
+            content: { type: string }
+            integrity: { type: string }
+            relationships:
+              type: array
+              items: { $ref: "#/components/schemas/RelationshipView" }
+    ListEnvelope:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MemorySummary" }
+        nextCursor: { type: [string, "null"] }
+    GraphEdge:
+      type: object
+      required: [sourceMemoryId, targetMemoryId, kind]
+      properties:
+        sourceMemoryId: { type: string }
+        targetMemoryId: { type: string }
+        kind: { type: string }
+    GraphEnvelope:
+      type: object
+      required: [memories, relationships, truncated]
+      properties:
+        memories:
+          type: array
+          items: { $ref: "#/components/schemas/MemorySummary" }
+        relationships:
+          type: array
+          items: { $ref: "#/components/schemas/GraphEdge" }
+        truncated: { type: boolean }
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string }
+        mode: { type: string, enum: [keyword, semantic, hybrid], default: keyword }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        workspace: { type: [string, "null"] }
+        projectId: { type: [string, "null"] }
+        knowledgeType: { type: [string, "null"] }
+        importance: { type: [string, "null"] }
+        tags: { type: array, items: { type: string } }
+    SearchMemory:
+      type: object
+      required: [id, title, summary, knowledgeType, importance, tags, revision, createdAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        knowledgeType: { type: string }
+        importance: { type: string }
+        tags: { type: array, items: { type: string } }
+        projectId: { type: [string, "null"] }
+        revision: { type: integer }
+        createdAt: { type: string }
+    SearchEnvelope:
+      type: object
+      required: [results, mode, semanticAvailable, degraded]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [memory, snippet, source]
+            properties:
+              memory: { $ref: "#/components/schemas/SearchMemory" }
+              snippet: { type: string }
+              source: { type: string, enum: [keyword, semantic, both] }
+        mode: { type: string, enum: [keyword, semantic, hybrid] }
+        semanticAvailable:
+          type: boolean
+          description: "True means the semantic leg is configured and usable in this response context. Keyword mode reports configuration presence; a degraded response reports false for the failed leg."
+        degraded: { type: boolean }
+    ContextRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string }
+        mode: { type: string, enum: [keyword, semantic, hybrid], default: hybrid }
+        projectId: { type: [string, "null"] }
+        knowledgeType: { type: [string, "null"] }
+        importance: { type: [string, "null"] }
+        tags: { type: array, items: { type: string } }
+        workspace: { type: [string, "null"] }
+        maxItems:
+          type: integer
+          minimum: 1
+          default: 8
+          description: "Defaults to 8; values above 25 clamp to 25; 0 is invalid."
+        budgetChars:
+          type: integer
+          minimum: 1
+          default: 12000
+          description: "Defaults to 12000; values above 24000 clamp to 24000; 0 is invalid. A resolved budget below the rendered header length is invalid."
+        budgetTokens:
+          type: integer
+          minimum: 1
+          description: "When present, takes precedence over budgetChars; char budget = budgetTokens*4, clamped to 24000."
+        includeContent: { type: boolean, default: true }
+    ContextItem:
+      type: object
+      required: [rank, memoryId, revision, title, summary, snippet, scope, knowledgeType, importance, tags, source, truncatedItem]
+      properties:
+        rank: { type: integer }
+        memoryId: { type: string }
+        revision: { type: integer }
+        title: { type: string }
+        summary: { type: string }
+        content: { type: string }
+        snippet: { type: string }
+        projectId: { type: [string, "null"] }
+        scope: { type: string, enum: [project, workspace] }
+        knowledgeType: { type: string }
+        importance: { type: string }
+        tags: { type: array, items: { type: string } }
+        source: { type: string, enum: [keyword, semantic, both] }
+        truncatedItem: { type: boolean }
+    OmittedContextItem:
+      type: object
+      required: [stage, detail]
+      properties:
+        memoryId: { type: string }
+        stage: { type: string, enum: [budget, max_items, duplicate, ineligible] }
+        detail: { type: string }
+    ContextMeta:
+      type: object
+      required: [requestedBudgetChars, usedChars, estimatedTokens, selectedCount, retrievedCount, omittedCount, mode, degraded, semanticAvailable, uncertainty]
+      properties:
+        requestedBudgetChars:
+          type: integer
+          description: "Resolved character budget after clamp and budgetTokens conversion, not necessarily the raw budgetChars input."
+        usedChars: { type: integer }
+        estimatedTokens:
+          type: integer
+          description: "Heuristic estimate ceil(usedChars/4); no tokenizer is verified, never an exact count."
+        selectedCount: { type: integer }
+        retrievedCount: { type: integer }
+        omittedCount: { type: integer }
+        mode: { type: string, enum: [keyword, semantic, hybrid] }
+        degraded: { type: boolean }
+        semanticAvailable: { type: boolean }
+        uncertainty: { type: array, items: { type: string } }
+    ContextPackage:
+      type: object
+      required: [query, items, omitted, rendered, meta]
+      properties:
+        query: { type: string }
+        items: { type: array, items: { $ref: "#/components/schemas/ContextItem" } }
+        omitted: { type: array, items: { $ref: "#/components/schemas/OmittedContextItem" } }
+        rendered: { type: string }
+        meta: { $ref: "#/components/schemas/ContextMeta" }
+    RelationshipInput:
+      type: object
+      required: [targetMemoryId, kind]
+      properties:
+        targetMemoryId: { type: string }
+        kind: { type: string }
+        note: { type: [string, "null"] }
+    DraftInput:
+      type: object
+      required: [title, summary, content, knowledgeType, importance]
+      additionalProperties: false
+      properties:
+        title: { type: string, maxLength: 200 }
+        summary: { type: string, maxLength: 2000 }
+        content: { type: string, maxLength: 131072 }
+        knowledgeType:
+          type: string
+          enum: [decision, requirement, constraint, problem, root_cause, solution, lesson, technical_knowledge, unresolved_work, convention, procedure, preference, pattern, reference]
+        importance: { type: string, enum: [critical, high, medium, low] }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        tags: { type: array, maxItems: 32, items: { type: string, maxLength: 64 } }
+        featureIds: { type: array, maxItems: 32, items: { type: string } }
+        relationships: { type: array, maxItems: 16, items: { $ref: "#/components/schemas/RelationshipInput" } }
+        evidence: { type: string, enum: [unknown, proposed, attempted, reported_success] }
+    CreateRequest:
+      type: object
+      required: [draft]
+      additionalProperties: false
+      properties:
+        projectId: { type: [string, "null"] }
+        draft: { $ref: "#/components/schemas/DraftInput" }
+    EditRequest:
+      type: object
+      required: [expectedIntegrity, draft]
+      additionalProperties: false
+      properties:
+        expectedIntegrity: { type: string, pattern: "^[0-9a-fA-F]{64}$" }
+        draft: { $ref: "#/components/schemas/DraftInput" }
+    ArchiveRequest:
+      type: object
+      required: [expectedIntegrity]
+      additionalProperties: false
+      properties:
+        expectedIntegrity: { type: string, pattern: "^[0-9a-fA-F]{64}$" }
+    RestoreRequest:
+      type: object
+      required: [expectedIntegrity, revision]
+      additionalProperties: false
+      properties:
+        expectedIntegrity: { type: string, pattern: "^[0-9a-fA-F]{64}$" }
+        revision: { type: integer, minimum: 1 }
+    ProposalView:
+      type: object
+      required: [token, state, memory, title, summary, content, knowledgeType, importance, tags, lifecycle, revision]
+      properties:
+        token: { type: string }
+        state: { type: string, enum: [prepared, presented, decided, published] }
+        action: { type: [string, "null"], enum: [approve, reject, null] }
+        memory: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        content: { type: string }
+        knowledgeType: { type: string }
+        importance: { type: string }
+        tags: { type: array, items: { type: string } }
+        lifecycle: { type: string }
+        revision: { type: integer }
+        publishedRevision: { type: [integer, "null"] }
+    PresentRequest:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [approve, reject] }
+    PresentResponse:
+      type: object
+      required: [token, action, presentation, expires]
+      properties:
+        token: { type: string }
+        action: { type: string }
+        presentation: { type: string }
+        expires: { type: integer }
+    DecideRequest:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+    DecideResponse:
+      type: object
+      required: [token, decision, operation]
+      properties:
+        token: { type: string }
+        decision: { type: string }
+        operation: { type: string }
+    SavedResponse:
+      type: object
+      required: [memory, revision]
+      properties:
+        memory: { type: string }
+        revision: { type: integer }
+    IndexView:
+      type: object
+      required: [installed, documents, indexed, updated, removed, stale, invalid, integrity, recovering, readiness]
+      properties:
+        installed: { type: boolean }
+        formatVersion: { type: [integer, "null"] }
+        documents: { type: integer }
+        indexed: { type: integer }
+        updated: { type: integer }
+        removed: { type: integer }
+        stale: { type: integer }
+        invalid: { type: integer }
+        integrity: { type: boolean }
+        recovering: { type: boolean }
+        readiness:
+          type: string
+          enum: [ready, recovering, degraded, uninitialized]
+        vectorJobs: { $ref: "#/components/schemas/VectorJobCounts" }
+        semanticAvailable:
+          type: boolean
+          description: "True means the semantic leg is configured in this process (an embedding worker is present). Per-request failures still surface as degraded search responses or a 503."
+    VectorJobCounts:
+      type: object
+      required: [pending, running, succeeded, failed_retryable, dead_letter, superseded, purged]
+      properties:
+        pending: { type: integer }
+        running: { type: integer }
+        succeeded: { type: integer }
+        failed_retryable: { type: integer }
+        dead_letter: { type: integer }
+        superseded: { type: integer }
+        purged: { type: integer }

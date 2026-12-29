@@ -6,11 +6,14 @@ use super::{
     paths::{verified_chain, Expected},
 };
 use crate::{
-    canonical_content_hash, new_memory_id, new_uuid7, now_rfc3339, validate_id, Frontmatter,
-    Lifecycle, MarkdownRepository, Provenance, Relationship, Scope,
+    canonical_content_hash, new_memory_id, new_uuid7, now_rfc3339, validate_id, EmbeddingIdentity,
+    Frontmatter, Lifecycle, MarkdownRepository, Provenance, Relationship,
 };
+// Scope is named by the public Request::List variant, so it is reachable
+// through this module for API consumers.
+pub use crate::Scope;
 use ma_identity::{
-    approval_store::{Candidate, Choice, Command, Outcome},
+    approval_store::{Candidate, Choice, Command, Failure, Outcome},
     PasswordAuthority, RecoveryProof, RecoveryTransition, SessionSecret, VerifiedRepositoryBinding,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -21,15 +24,42 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Error {
+    /// Genuine authorization denial (403).
     Denied,
+    /// A valid session is required (401). Distinct from `Denied` so the
+    /// API layer preserves the accepted status taxonomy
+    /// (MA-RUNTIME-R1).
+    Unauthorized,
     Invalid,
     Missing,
     Conflict,
+    /// Operational failure: store/fence/authority unavailable (503).
     Unavailable,
+}
+
+/// Worker execution stages timed for aggregate diagnostics
+/// (MA-RUNTIME-R1). Durations only; never content or identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkerStage {
+    /// Live-owner fence check.
+    Fence,
+    /// Publish/resume recovery-proof execution.
+    Proof,
+    /// Publish/resume store operation, fence excluded.
+    Publish,
+    /// List store operation (graph pages ride on list).
+    List,
+    /// Read/history store operation.
+    Read,
+    /// Search store operation.
+    Search,
+    /// Prepare and index maintenance store operations.
+    Other,
 }
 use Error::*;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -49,7 +79,42 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-#[derive(Clone, Default)]
+/// Approved knowledge types accepted by `Store::validate`. Single
+/// source of truth: storage validation and the MCP propose surface
+/// (MA-MVP-C) both read this list.
+pub const KNOWLEDGE_TYPES: [&str; 14] = [
+    "decision",
+    "requirement",
+    "constraint",
+    "problem",
+    "root_cause",
+    "solution",
+    "lesson",
+    "technical_knowledge",
+    "unresolved_work",
+    "convention",
+    "procedure",
+    "preference",
+    "pattern",
+    "reference",
+];
+/// Approved importance levels accepted by `Store::validate`.
+pub const IMPORTANCE_LEVELS: [&str; 4] = ["critical", "high", "medium", "low"];
+/// Approved relationship kinds accepted by `Store::links`.
+pub const RELATIONSHIP_KINDS: [&str; 10] = [
+    "part_of",
+    "related_to",
+    "depends_on",
+    "caused_by",
+    "solved_by",
+    "supersedes",
+    "contradicts",
+    "similar_to",
+    "references",
+    "continued_from",
+];
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Draft {
     pub title: String,
     pub summary: String,
@@ -97,6 +162,10 @@ pub enum Change {
         revision: i64,
     },
 }
+/// Page size for a listing that does not ask for a specific limit (MVP-02B).
+pub const DEFAULT_LIST_LIMIT: usize = 50;
+/// Hard bound on one listing page (MVP-02B).
+pub const MAX_LIST_LIMIT: usize = 200;
 pub enum Request {
     Prepare(Change),
     Publish {
@@ -113,12 +182,65 @@ pub enum Request {
         memory: String,
         revision: i64,
     },
+    /// Personal keyword retrieval over the derived FTS5 index (MVP-02).
+    Search(super::search::SearchQuery),
+    /// Canonical revalidation of server-ranked vector candidates (MVP-03C).
+    /// Storage validates each candidate against the active canonical head;
+    /// distances never cross this boundary.
+    SearchCandidates {
+        candidates: Vec<super::search::VectorCandidate>,
+        /// Query text used only to anchor the canonical snippet.
+        text: String,
+        workspace: Option<String>,
+        project: Option<String>,
+        include_shared: bool,
+        knowledge_type: Option<String>,
+        importance: Option<String>,
+        tags: Vec<String>,
+        limit: Option<usize>,
+    },
+    /// Explicit derived-index housekeeping (MVP-02).
+    MaintainIndex(super::search::IndexMaintenance),
+    /// Bounded active-memory listing (MVP-02B).
+    List {
+        project: Option<String>,
+        scope: Option<Scope>,
+        after: Option<String>,
+        limit: Option<usize>,
+    },
+    /// Owner-session revocation of the indexing principal (MVP-03B).
+    RevokeIndexing,
+    /// Owner-session reenablement of the indexing principal (MVP-03B).
+    ReenableIndexing,
 }
 pub enum Response {
     Prepared(Box<Review>),
     Document(Box<Document>),
-    Saved { memory: String, revision: i64 },
+    Saved {
+        memory: String,
+        revision: i64,
+    },
+    /// Authorized, verified search results.
+    Found(Vec<super::search::SearchHit>),
+    /// Counts-only index maintenance outcome.
+    Index(super::search::IndexReport),
+    /// One bounded page of verified active memories.
+    Listed {
+        documents: Vec<Document>,
+        next: Option<String>,
+    },
+    /// Indexing principal control outcome (revoked flag and generation).
+    IndexingControl {
+        revoked: bool,
+        generation: i64,
+    },
 }
+// Retrieval types belong to the private search module but are part of the
+// personal contract, so they are re-exported here.
+pub use super::search::{
+    FtsRecoveryReport, IndexMaintenance, IndexReport, SearchHit, SearchMode, SearchQuery,
+    VectorCandidate, DEFAULT_FTS_RECOVERY_BATCH, MAX_FTS_RECOVERY_BATCH,
+};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Metadata {
@@ -164,7 +286,7 @@ impl Document {
         }
         Ok(doc)
     }
-    fn hash(&self) -> String {
+    pub(super) fn hash(&self) -> String {
         let b = &self.metadata.base;
         canonical_content_hash(
             &b.title,
@@ -189,7 +311,7 @@ pub struct Review {
     prior: Option<String>,
     candidate: Candidate,
     #[cfg(test)]
-    interrupt: bool,
+    pub(super) interrupt: bool,
 }
 impl Review {
     pub fn document(&self) -> &Document {
@@ -237,6 +359,8 @@ struct Store<'a> {
     repo: &'a OpenedRepository,
     b: &'a VerifiedRepositoryBinding,
     md: MarkdownRepository,
+    /// Embedding identity snapshot for publish-time job scheduling.
+    identity: Option<EmbeddingIdentity>,
 }
 struct Row {
     rev: i64,
@@ -252,7 +376,7 @@ fn row(db: &Connection, m: &str, revision: Option<i64>) -> Result<Option<Row>> {
     }
     Ok(db.query_row("SELECT revision,project,integrity,content_hash,lifecycle FROM personal_revisions WHERE memory=?1 AND (?2 IS NULL OR revision=?2) ORDER BY revision DESC LIMIT 1",params![m,revision],|r|Ok(Row{rev:r.get(0)?,project:r.get(1)?,integrity:r.get(2)?,hash:r.get(3)?,lifecycle:r.get(4)?})).optional()?)
 }
-fn status(b: &Frontmatter) -> &'static str {
+pub(super) fn status(b: &Frontmatter) -> &'static str {
     match b.lifecycle {
         Lifecycle::Active => "active",
         Lifecycle::Archived => "archived",
@@ -337,6 +461,27 @@ fn exclusive(root: &Path, path: &Path, data: &[u8]) -> Result<()> {
     drop(f);
     sync_parent(path)
 }
+
+/// Loads one committed personal document for the derived-index module.
+///
+/// Reuses the accepted canonical validator unchanged: binding, ownership,
+/// workspace, lifecycle, settlement and integrity are all rechecked.
+pub(super) fn load_document(
+    repo: &OpenedRepository,
+    b: &VerifiedRepositoryBinding,
+    db: &Connection,
+    memory: &str,
+    revision: Option<i64>,
+) -> Result<Document> {
+    Store {
+        repo,
+        b,
+        md: MarkdownRepository::new(repo._lock.repository_root()),
+        identity: None,
+    }
+    .load(db, memory, revision)
+}
+
 impl Store<'_> {
     fn ws(&self) -> &str {
         self.repo.identity().workspace_id()
@@ -396,27 +541,8 @@ impl Store<'_> {
             || b.title.trim().is_empty()
             || d.content.trim().is_empty()
             || !(0.0..=1.0).contains(&b.confidence)
-            || !matches!(
-                b.importance.as_str(),
-                "critical" | "high" | "medium" | "low"
-            )
-            || !matches!(
-                x.knowledge_type.as_str(),
-                "decision"
-                    | "requirement"
-                    | "constraint"
-                    | "problem"
-                    | "root_cause"
-                    | "solution"
-                    | "lesson"
-                    | "technical_knowledge"
-                    | "unresolved_work"
-                    | "convention"
-                    | "procedure"
-                    | "preference"
-                    | "pattern"
-                    | "reference"
-            )
+            || !IMPORTANCE_LEVELS.contains(&b.importance.as_str())
+            || !KNOWLEDGE_TYPES.contains(&x.knowledge_type.as_str())
         {
             return Err(Invalid);
         }
@@ -479,6 +605,72 @@ impl Store<'_> {
         }
         Ok(d)
     }
+    /// One bounded page of verified active memories, ordered by memory id.
+    ///
+    /// Keyset pagination over head revisions only: the active lifecycle is
+    /// read from each memory's head, never from an older revision. A head that
+    /// fails canonical verification is excluded from the page, never
+    /// returned, but still consumes its cursor position.
+    fn list(
+        &self,
+        db: &Connection,
+        project: Option<&str>,
+        scope: Option<Scope>,
+        after: Option<&str>,
+        limit: Option<usize>,
+    ) -> Result<(Vec<Document>, Option<String>)> {
+        if let Some(project) = project {
+            validate_id(project).map_err(|_| Invalid)?;
+        }
+        if let Some(after) = after {
+            safe(after)?;
+        }
+        let limit = match limit {
+            None => DEFAULT_LIST_LIMIT,
+            Some(0) => return Err(Invalid),
+            Some(limit) => limit.min(MAX_LIST_LIMIT),
+        };
+        if !installed(db)? {
+            // A provisioned repository without any personal save has no
+            // memories yet. That is an empty page, not a missing resource.
+            return Ok((Vec::new(), None));
+        }
+        let mut heads: Vec<(String, i64)> = {
+            let mut statement = db.prepare(
+                "SELECT r.memory, r.revision FROM (
+                    SELECT memory, MAX(revision) AS revision FROM personal_revisions GROUP BY memory
+                ) h JOIN personal_revisions r ON r.memory = h.memory AND r.revision = h.revision
+                WHERE r.lifecycle = 'active'
+                  AND (?1 IS NULL OR r.project = ?1)
+                  AND (?2 IS NULL OR r.memory > ?2)
+                ORDER BY r.memory ASC
+                LIMIT ?3",
+            )?;
+            let rows = statement.query_map(params![project, after, (limit + 1) as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            let mut heads = Vec::new();
+            for row in rows {
+                heads.push(row?);
+            }
+            heads
+        };
+        let next = if heads.len() > limit {
+            heads.truncate(limit);
+            heads.last().map(|(memory, _)| memory.clone())
+        } else {
+            None
+        };
+        let mut documents = Vec::new();
+        for (memory, revision) in heads {
+            if let Ok(document) = self.load(db, &memory, Some(revision)) {
+                if scope.is_none_or(|scope| document.metadata.base.scope == scope) {
+                    documents.push(document);
+                }
+            }
+        }
+        Ok((documents, next))
+    }
     fn links(&self, db: &Connection, d: &Document) -> Result<()> {
         let b = &d.metadata.base;
         let mut seen = HashSet::new();
@@ -487,19 +679,7 @@ impl Store<'_> {
             let target = &link.target_memory_id;
             if target == &b.memory_id
                 || !seen.insert((&link.kind, target))
-                || !matches!(
-                    link.kind.as_str(),
-                    "part_of"
-                        | "related_to"
-                        | "depends_on"
-                        | "caused_by"
-                        | "solved_by"
-                        | "supersedes"
-                        | "contradicts"
-                        | "similar_to"
-                        | "references"
-                        | "continued_from"
-                )
+                || !RELATIONSHIP_KINDS.contains(&link.kind.as_str())
             {
                 return Err(Invalid);
             }
@@ -734,6 +914,7 @@ impl Store<'_> {
         review: Option<Box<Review>>,
         op: &str,
         proof: Option<RecoveryProof>,
+        proof_unavailable: bool,
     ) -> Result<Response> {
         if installed(db)? {
             let saved=db.query_row("SELECT r.memory,r.revision,r.integrity FROM personal_revisions r JOIN approval_operations o USING(operation) JOIN audit_events a ON a.operation_id=r.operation AND a.event_type='memory.saved' AND a.target_id=r.memory AND a.result='success' WHERE operation=? AND phase='settled'",[op],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?))).optional()?;
@@ -747,7 +928,15 @@ impl Store<'_> {
                 return Ok(Response::Saved { memory, revision });
             }
         }
-        let proof = proof.ok_or(Denied)?;
+        // The already-settled path above needs no proof and stays
+        // idempotent. A missing proof after an operationally failed
+        // recovery-proof execution is Unavailable (503), never a denial;
+        // every other missing-proof cause keeps the denied semantics.
+        let proof = proof.ok_or(if proof_unavailable {
+            Unavailable
+        } else {
+            Denied
+        })?;
         let review = match review {
             Some(v) => *v,
             None => self.pending(db, op)?,
@@ -859,6 +1048,21 @@ impl Store<'_> {
             serde_json::json!({"revision":b.revision,"kind":v.kind,"integrity":integrity})
                 .to_string();
         if tx.execute("INSERT INTO audit_events(audit_id,occurred_at,event_type,request_id,operation_id,actor_user_id,actor_principal_id,target_kind,target_id,result,details) SELECT ?,?,'memory.saved',request,operation,?,?,'memory',?,'success',? FROM approval_decisions WHERE operation=?",params![new_uuid7(),now_rfc3339(),self.b.owner_user_id(),self.b.owner_principal_id(),m,details,op])?!=1||tx.execute("DELETE FROM personal_pending WHERE operation=? AND memory=?",params![op,m])?!=1{return Err(Conflict)}
+        // Derived keyword index, same transaction as the committed revision.
+        // Absent or unusable overlays are skipped; SQLite failures roll back.
+        super::search::index_document(&tx, &v.doc, b.revision)?;
+        // Durable embedding job scheduling, same settlement transaction
+        // (IDX-03). A genuine ledger failure rolls the publication back
+        // with it; a missing overlay is installed here. Publication never
+        // waits on inference: only work intent is recorded.
+        if let Some(identity) = &self.identity {
+            let scheduled = if v.kind == "archive" {
+                super::indexing::enqueue_purge(&tx, identity, m, b.revision, &b.content_hash)
+            } else {
+                super::indexing::enqueue_embed(&tx, identity, m, b.revision, &b.content_hash)
+            };
+            scheduled.map_err(|_| Unavailable)?;
+        }
         #[cfg(test)]
         if interrupt {
             return Err(Unavailable);
@@ -870,41 +1074,137 @@ impl Store<'_> {
         })
     }
 }
+/// Which actor a worker execution runs for (MA-MVP-C). `Owner` keeps the
+/// live-session fence byte-identical to the human path; `Agent` runs under
+/// association validation only and unreachable approval variants are
+/// rejected before any store work.
+pub(super) enum Actor<'a> {
+    Owner(&'a PasswordAuthority, &'a SessionSecret),
+    Agent(&'a PasswordAuthority, &'a ma_identity::AgentPrincipal),
+}
+
+/// Read-only request variants an agent may execute. Approval-adjacent
+/// variants (`Prepare`, `Publish`, `Resume`, indexing control and index
+/// mutation) are never agent-representable at the service boundary; this
+/// predicate is the worker-side defense in depth.
+pub(super) fn agent_request_allowed(cmd: &Request) -> bool {
+    matches!(
+        cmd,
+        Request::Read { .. }
+            | Request::History { .. }
+            | Request::Search(_)
+            | Request::SearchCandidates { .. }
+            | Request::List { .. }
+            | Request::MaintainIndex(IndexMaintenance::Validate)
+    )
+}
+
 pub(super) fn run(
     repo: &OpenedRepository,
     b: &VerifiedRepositoryBinding,
     a: &PasswordAuthority,
     s: &SessionSecret,
     cmd: Request,
+    identity: Option<&EmbeddingIdentity>,
+    record: Option<&(dyn Fn(WorkerStage, Duration) + Sync)>,
 ) -> Result<Response> {
+    run_inner(repo, b, Actor::Owner(a, s), cmd, identity, record)
+}
+
+pub(super) fn run_for_agent(
+    repo: &OpenedRepository,
+    b: &VerifiedRepositoryBinding,
+    a: &PasswordAuthority,
+    agent: &ma_identity::AgentPrincipal,
+    cmd: Request,
+    identity: Option<&EmbeddingIdentity>,
+    record: Option<&(dyn Fn(WorkerStage, Duration) + Sync)>,
+) -> Result<Response> {
+    run_inner(repo, b, Actor::Agent(a, agent), cmd, identity, record)
+}
+
+fn run_inner(
+    repo: &OpenedRepository,
+    b: &VerifiedRepositoryBinding,
+    actor: Actor<'_>,
+    cmd: Request,
+    identity: Option<&EmbeddingIdentity>,
+    record: Option<&(dyn Fn(WorkerStage, Duration) + Sync)>,
+) -> Result<Response> {
+    if matches!(actor, Actor::Agent(..)) && !agent_request_allowed(&cmd) {
+        return Err(Denied);
+    }
     let store = Store {
         repo,
         b,
         md: MarkdownRepository::new(repo._lock.repository_root()),
+        identity: identity.cloned(),
     };
     let lease = &repo._lock._guard;
-    let proof = match &cmd {
+    let stage = match &cmd {
+        Request::Publish { .. } | Request::Resume { .. } => WorkerStage::Publish,
+        Request::List { .. } => WorkerStage::List,
+        Request::Read { .. } | Request::History { .. } => WorkerStage::Read,
+        Request::Search(_) | Request::SearchCandidates { .. } => WorkerStage::Search,
+        Request::Prepare(_)
+        | Request::MaintainIndex(_)
+        | Request::RevokeIndexing
+        | Request::ReenableIndexing => WorkerStage::Other,
+    };
+    let proof_started = Instant::now();
+    let proof_requested = matches!(cmd, Request::Publish { .. } | Request::Resume { .. });
+    let (proof, proof_unavailable) = match &cmd {
         Request::Publish { operation, .. } | Request::Resume { operation } => {
             safe(operation)?;
-            match lease.execute(
-                a,
-                s,
-                b,
-                store.ws(),
-                Command::Recover {
-                    operation: operation.clone(),
-                    transition: RecoveryTransition::CompleteCommittedPublication,
+            match &actor {
+                Actor::Owner(authority, session) => match lease.execute(
+                    authority,
+                    session,
+                    b,
+                    store.ws(),
+                    Command::Recover {
+                        operation: operation.clone(),
+                        transition: RecoveryTransition::CompleteCommittedPublication,
+                    },
+                ) {
+                    Ok(Outcome::Recovery(p)) => (Some(p), false),
+                    // Operational proof failure: not a denial. The settled
+                    // fast path in `save` may still answer idempotently.
+                    Err(Failure::Unavailable) => (None, true),
+                    _ => (None, false),
                 },
-            ) {
-                Ok(Outcome::Recovery(p)) => Some(p),
-                _ => None,
+                // Agents never reach publish/resume (rejected above); a
+                // recovery proof is human-only evidence.
+                Actor::Agent(..) => (None, false),
             }
         }
-        _ => None,
+        _ => (None, false),
     };
-    lease
-        .with_live_owner(a, s, b, || {
-            let write = matches!(cmd, Request::Publish { .. } | Request::Resume { .. });
+    if proof_requested {
+        if let Some(record) = record {
+            record(WorkerStage::Proof, proof_started.elapsed());
+        }
+    }
+    let on_fence = |duration: Duration| {
+        if let Some(record) = record {
+            record(WorkerStage::Fence, duration);
+        }
+    };
+    let operation_started = Instant::now();
+    let task =
+        || {
+            let write = matches!(
+                cmd,
+                Request::Publish { .. }
+                    | Request::Resume { .. }
+                    | Request::RevokeIndexing
+                    | Request::ReenableIndexing
+                    | Request::MaintainIndex(
+                        IndexMaintenance::Reconcile
+                            | IndexMaintenance::Rebuild
+                            | IndexMaintenance::Invalidate
+                    )
+            );
             let flags = if write {
                 OpenFlags::SQLITE_OPEN_READ_WRITE
             } else {
@@ -929,12 +1229,386 @@ pub(super) fn run(
                     Ok(Response::Prepared(Box::new(store.prepare(&db, change)?)))
                 }
                 Request::Publish { operation, review } => {
-                    store.save(&mut db, Some(review), &operation, proof)
+                    store.save(&mut db, Some(review), &operation, proof, proof_unavailable)
                 }
-                Request::Resume { operation } => store.save(&mut db, None, &operation, proof),
+                Request::Resume { operation } => {
+                    store.save(&mut db, None, &operation, proof, proof_unavailable)
+                }
+                Request::Search(query) => {
+                    Ok(Response::Found(super::search::search(repo, b, &db, query)?))
+                }
+                Request::SearchCandidates {
+                    candidates,
+                    text,
+                    workspace,
+                    project,
+                    include_shared,
+                    knowledge_type,
+                    importance,
+                    tags,
+                    limit,
+                } => Ok(Response::Found(super::search::search_candidates(
+                    repo,
+                    b,
+                    &db,
+                    candidates,
+                    &text,
+                    workspace.as_deref(),
+                    project.as_deref(),
+                    include_shared,
+                    knowledge_type.as_deref(),
+                    importance.as_deref(),
+                    &tags,
+                    limit,
+                )?)),
+                Request::MaintainIndex(operation) => {
+                    let report = super::search::maintain(repo, b, &mut db, operation)?;
+                    // Explicit rebuild/reconcile also reconciles the
+                    // durable embedding ledger when an identity is
+                    // configured (IDX-07). Best-effort: the FTS report
+                    // above already succeeded, and startup reconcile
+                    // retries anything missed here.
+                    if matches!(
+                        operation,
+                        IndexMaintenance::Rebuild | IndexMaintenance::Reconcile
+                    ) {
+                        if let Some(identity) = &store.identity {
+                            let _ = super::indexing::reconcile_owner(repo, b, &mut db, identity);
+                        }
+                    }
+                    Ok(Response::Index(report))
+                }
+                Request::RevokeIndexing => {
+                    let (revoked, generation) =
+                        super::indexing::set_revoked(&db, true).map_err(|e| match e {
+                            super::indexing::IndexingError::Unavailable => Unavailable,
+                            _ => Unavailable,
+                        })?;
+                    Ok(Response::IndexingControl {
+                        revoked,
+                        generation,
+                    })
+                }
+                Request::ReenableIndexing => {
+                    let (revoked, generation) =
+                        super::indexing::set_revoked(&db, false).map_err(|_| Unavailable)?;
+                    Ok(Response::IndexingControl {
+                        revoked,
+                        generation,
+                    })
+                }
+                Request::List {
+                    project,
+                    scope,
+                    after,
+                    limit,
+                } => {
+                    let (documents, next) =
+                        store.list(&db, project.as_deref(), scope, after.as_deref(), limit)?;
+                    Ok(Response::Listed { documents, next })
+                }
             }
-        })
-        .map_err(|_| Denied)?
+        };
+    let result = match &actor {
+        Actor::Owner(authority, session) => {
+            lease.with_live_owner_timed(authority, session, b, task, &on_fence)
+        }
+        Actor::Agent(authority, _) => lease.with_association_timed(authority, b, task, &on_fence),
+    }
+    .map_err(|failure| match failure {
+        // Genuine live-owner denial (bad/expired session, wrong
+        // principal or binding) stays denied; every other fence
+        // failure is operational and must never surface as 403.
+        Failure::Unauthorized => Denied,
+        _ => Unavailable,
+    });
+    if let Some(record) = record {
+        // Fence time is reported separately; this stage spans fence plus
+        // the store operation, matching the worker's occupied interval.
+        record(stage, operation_started.elapsed());
+    }
+    result?
+}
+
+// -- Agent proposal overlay (MA-MVP-C) -----------------------------------------
+//
+// Durable pending drafts created by agents. An agent draft is never a
+// proposal in the human approval sense: it becomes one only when the
+// owner adopts it through the HTTP flow, which prepares a human review
+// from the stored draft. Adoption/discarding is owner-bound.
+
+/// One stored agent draft with its binding identity.
+#[derive(Clone)]
+pub struct StoredAgentProposal {
+    pub token: String,
+    pub integration_id: String,
+    pub owner_user_id: String,
+    pub project: Option<String>,
+    pub draft: Draft,
+    pub created_at: String,
+    pub status: String,
+}
+
+pub(super) enum AgentProposalCommand {
+    Prepare {
+        integration_id: String,
+        project: Option<String>,
+        draft: Draft,
+    },
+    ListPending {
+        owner_user_id: String,
+        integration_id: Option<String>,
+    },
+    Adopt {
+        token: String,
+        owner_user_id: String,
+    },
+    /// Compensation for the HTTP adopt flow: returns an adopted draft to
+    /// pending when preparing the human review fails after marking.
+    RevertAdopted {
+        token: String,
+        owner_user_id: String,
+    },
+    Discard {
+        token: String,
+        owner_user_id: String,
+        integration_id: Option<String>,
+    },
+}
+
+pub(super) enum AgentProposalOutcome {
+    Prepared(String),
+    Listed(Vec<StoredAgentProposal>),
+    Adopted(Box<StoredAgentProposal>),
+    Reverted(String),
+    Discarded(String),
+}
+
+const AGENT_PROPOSALS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS agent_proposals(
+ token TEXT PRIMARY KEY NOT NULL,
+ integration_id TEXT NOT NULL,
+ owner_user_id TEXT NOT NULL,
+ draft_json TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('pending','adopted','discarded'))) STRICT;";
+
+fn invalid_agent_proposal_draft() -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        3,
+        rusqlite::types::Type::Text,
+        Box::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "malformed agent proposal draft",
+        )),
+    )
+}
+
+fn agent_proposal_error(error: rusqlite::Error) -> Error {
+    match error {
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, _) => Invalid,
+        error => Error::from(error),
+    }
+}
+
+fn stored_agent_proposal(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredAgentProposal> {
+    let draft_json: String = row.get(3)?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&draft_json).map_err(|_| invalid_agent_proposal_draft())?;
+    let project = parsed
+        .get("project")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let draft: Draft = serde_json::from_value(
+        parsed
+            .get("draft")
+            .cloned()
+            .ok_or_else(invalid_agent_proposal_draft)?,
+    )
+    .map_err(|_| invalid_agent_proposal_draft())?;
+    Ok(StoredAgentProposal {
+        token: row.get(0)?,
+        integration_id: row.get(1)?,
+        owner_user_id: row.get(2)?,
+        project,
+        draft,
+        created_at: row.get(4)?,
+        status: row.get(5)?,
+    })
+}
+
+const AGENT_PROPOSAL_COLUMNS: &str =
+    "token, integration_id, owner_user_id, draft_json, created_at, status";
+
+fn load_agent_proposal(db: &Connection, token: &str) -> Result<Option<StoredAgentProposal>> {
+    safe(token)?;
+    let sql = format!("SELECT {AGENT_PROPOSAL_COLUMNS} FROM agent_proposals WHERE token = ?1");
+    db.query_row(&sql, [token], stored_agent_proposal)
+        .optional()
+        .map_err(agent_proposal_error)
+}
+
+/// Worker execution for agent proposal overlay commands. The caller has
+/// already validated the captured association equals the opened binding;
+/// owner/integration binding checks are re-enforced here against the rows.
+pub(super) fn run_agent_proposal(
+    repo: &OpenedRepository,
+    b: &VerifiedRepositoryBinding,
+    command: AgentProposalCommand,
+) -> Result<AgentProposalOutcome> {
+    let db = Connection::open_with_flags(
+        repo._lock.database(),
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.busy_timeout(Duration::from_millis(250))?;
+    db.execute_batch(
+        "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+    )?;
+    db.execute_batch(AGENT_PROPOSALS_SCHEMA)?;
+    match command {
+        AgentProposalCommand::Prepare {
+            integration_id,
+            project,
+            draft,
+        } => {
+            if draft.evidence == Evidence::UserConfirmed
+                || draft.title.trim().is_empty()
+                || draft.content.trim().is_empty()
+            {
+                return Err(Invalid);
+            }
+            if let Some(project) = project.as_deref() {
+                safe(project)?;
+            }
+            // Idempotent deduplication: if this integration already has an
+            // identical pending proposal for the same owner and project,
+            // return its existing token instead of cluttering the inbox.
+            let norm_title = draft.title.trim().to_ascii_lowercase();
+            let norm_summary = draft.summary.trim().to_ascii_lowercase();
+            let norm_content = draft.content.trim();
+            let mut existing_stmt = db.prepare(&format!(
+                "SELECT {AGENT_PROPOSAL_COLUMNS} FROM agent_proposals \
+                 WHERE owner_user_id = ?1 AND integration_id = ?2 AND status = 'pending' \
+                 ORDER BY created_at, token"
+            ))?;
+            let existing_rows = existing_stmt.query_map(
+                params![b.owner_user_id(), &integration_id],
+                stored_agent_proposal,
+            )?;
+            for row in existing_rows {
+                let existing = row.map_err(agent_proposal_error)?;
+                if existing.project == project
+                    && existing.draft.knowledge_type == draft.knowledge_type
+                    && existing.draft.title.trim().to_ascii_lowercase() == norm_title
+                    && existing.draft.summary.trim().to_ascii_lowercase() == norm_summary
+                    && existing.draft.content.trim() == norm_content
+                {
+                    return Ok(AgentProposalOutcome::Prepared(existing.token));
+                }
+            }
+            let token = new_uuid7();
+            let draft_json = serde_json::json!({ "project": project, "draft": draft }).to_string();
+            db.execute(
+                "INSERT INTO agent_proposals(token, integration_id, owner_user_id, draft_json, created_at, status) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'pending')",
+                params![token, integration_id, b.owner_user_id(), draft_json, now_rfc3339()],
+            )?;
+            Ok(AgentProposalOutcome::Prepared(token))
+        }
+        AgentProposalCommand::ListPending {
+            owner_user_id,
+            integration_id,
+        } => {
+            if owner_user_id != b.owner_user_id() {
+                return Err(Denied);
+            }
+            let sql = format!(
+                "SELECT {AGENT_PROPOSAL_COLUMNS} FROM agent_proposals \
+                 WHERE owner_user_id = ?1 AND status = 'pending' \
+                 AND (?2 IS NULL OR integration_id = ?2) ORDER BY created_at, token"
+            );
+            let mut statement = db.prepare(&sql)?;
+            let rows = statement.query_map(
+                params![owner_user_id, integration_id],
+                stored_agent_proposal,
+            )?;
+            let mut listed = Vec::new();
+            for row in rows {
+                listed.push(row.map_err(agent_proposal_error)?);
+            }
+            Ok(AgentProposalOutcome::Listed(listed))
+        }
+        AgentProposalCommand::Adopt {
+            token,
+            owner_user_id,
+        } => {
+            let stored = load_agent_proposal(&db, &token)?.ok_or(Missing)?;
+            if stored.owner_user_id != owner_user_id || stored.owner_user_id != b.owner_user_id() {
+                return Err(Denied);
+            }
+            if stored.status != "pending" {
+                return Err(Conflict);
+            }
+            let updated = db.execute(
+                "UPDATE agent_proposals SET status = 'adopted' WHERE token = ?1 AND status = 'pending'",
+                [&token],
+            )?;
+            if updated != 1 {
+                return Err(Conflict);
+            }
+            let mut adopted = stored;
+            adopted.status = "adopted".to_owned();
+            Ok(AgentProposalOutcome::Adopted(Box::new(adopted)))
+        }
+        AgentProposalCommand::RevertAdopted {
+            token,
+            owner_user_id,
+        } => {
+            let stored = load_agent_proposal(&db, &token)?.ok_or(Missing)?;
+            if stored.owner_user_id != owner_user_id || stored.owner_user_id != b.owner_user_id() {
+                return Err(Denied);
+            }
+            if stored.status != "adopted" {
+                return Err(Conflict);
+            }
+            let updated = db.execute(
+                "UPDATE agent_proposals SET status = 'pending' \
+                 WHERE token = ?1 AND status = 'adopted' AND owner_user_id = ?2",
+                params![token, owner_user_id],
+            )?;
+            if updated != 1 {
+                return Err(Conflict);
+            }
+            Ok(AgentProposalOutcome::Reverted(token))
+        }
+        AgentProposalCommand::Discard {
+            token,
+            owner_user_id,
+            integration_id,
+        } => {
+            let stored = load_agent_proposal(&db, &token)?.ok_or(Missing)?;
+            if stored.owner_user_id != owner_user_id || stored.owner_user_id != b.owner_user_id() {
+                return Err(Denied);
+            }
+            if integration_id.as_deref().is_some()
+                && integration_id.as_deref() != Some(stored.integration_id.as_str())
+            {
+                return Err(Denied);
+            }
+            if stored.status != "pending" {
+                return Err(Conflict);
+            }
+            let updated = db.execute(
+                "UPDATE agent_proposals SET status = 'discarded' WHERE token = ?1 AND status = 'pending'",
+                [&token],
+            )?;
+            if updated != 1 {
+                return Err(Conflict);
+            }
+            Ok(AgentProposalOutcome::Discarded(token))
+        }
+    }
 }
 
 #[cfg(test)]

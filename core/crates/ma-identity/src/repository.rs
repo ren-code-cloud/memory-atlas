@@ -29,6 +29,7 @@ use ma_accounts::{
 };
 
 use crate::password::{lock_authority, AuthorityState, DeploymentRoot, PasswordAuthority};
+use crate::principal::AgentPrincipal;
 use crate::session::{human_context, request_identifier, validate_audience};
 
 /// Outcome of resolving a presented session to a personal repository.
@@ -205,12 +206,17 @@ impl PasswordAuthority {
         let deployment = self.deployment.clone();
         let state = std::sync::Arc::clone(&self.state);
         let (sender, receiver) = tokio::sync::oneshot::channel();
+        // Publish through submit_completing, not a channel send inside the
+        // job. The admission slot is returned before completion becomes
+        // observable, so a caller that immediately resubmits can never see
+        // the previous job still occupying capacity.
         self.executor
-            .submit(move || {
-                let _ = sender.send(resolve_personal_repository_on(
-                    &state, deployment, presented, audience,
-                ));
-            })
+            .submit_completing(
+                move || resolve_personal_repository_on(&state, deployment, presented, audience),
+                move |result| {
+                    let _ = sender.send(result);
+                },
+            )
             .map_err(|_| RepositoryAuthorizationError::AuthorityUnavailable)?;
         receiver
             .await
@@ -261,7 +267,25 @@ fn resolve_personal_repository_on(
     let context = human_context(&row.principal_id, &audience, request_identifier())
         .map_err(|_| RepositoryAuthorizationError::AuthenticationFailed)?;
     let owner_principal_id = context.principal().principal_id().as_str().to_owned();
-    let registry = match guard.store.find_personal_repository(&owner_user_id) {
+    resolution_for_owner(
+        &guard.store,
+        &deployment,
+        &owner_user_id,
+        &owner_principal_id,
+    )
+}
+
+/// Shared registry validation for both the human session resolver and the
+/// agent owner resolver (MA-MVP-C). One code path validates the owner's
+/// registry row (kind, owner binding, canonical timestamps before the
+/// state mapping) and binds only an active row.
+fn resolution_for_owner(
+    store: &ma_accounts::AccountsStore,
+    deployment: &DeploymentRoot,
+    owner_user_id: &str,
+    owner_principal_id: &str,
+) -> Result<PersonalRepositoryResolution, RepositoryAuthorizationError> {
+    let registry = match store.find_personal_repository(owner_user_id) {
         Ok(Some(registry)) => registry,
         Ok(None) => return Ok(PersonalRepositoryResolution::NotProvisioned),
         Err(AccountsError::InconsistentSchema(_)) => {
@@ -298,11 +322,60 @@ fn resolve_personal_repository_on(
             }
             Ok(PersonalRepositoryResolution::Failed)
         }
-        "active" => {
-            bind_active_repository(registry, &owner_user_id, &owner_principal_id, &deployment)
-        }
+        "active" => bind_active_repository(registry, owner_user_id, owner_principal_id, deployment),
         _ => Err(RepositoryAuthorizationError::InvalidRegistry),
     }
+}
+
+impl PasswordAuthority {
+    /// Resolves the personal repository of a verified agent's owner
+    /// (MA-MVP-C). Keyed by `owner_user_id` from the verified
+    /// [`AgentPrincipal`] only; runs the same registry validation as the
+    /// human session resolver via the shared helper, plus an active-owner
+    /// check. No session, audience or liveness concept exists here.
+    pub async fn resolve_repository_for_owner(
+        &self,
+        agent: &AgentPrincipal,
+    ) -> Result<PersonalRepositoryResolution, RepositoryAuthorizationError> {
+        let owner_user_id = agent.owner_user_id().to_owned();
+        let deployment = self.deployment.clone();
+        let state = std::sync::Arc::clone(&self.state);
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        self.executor
+            .submit_completing(
+                move || resolve_repository_for_owner_on(&state, &deployment, &owner_user_id),
+                move |result| {
+                    let _ = sender.send(result);
+                },
+            )
+            .map_err(|_| RepositoryAuthorizationError::AuthorityUnavailable)?;
+        receiver
+            .await
+            .map_err(|_| RepositoryAuthorizationError::AuthorityUnavailable)?
+    }
+}
+
+/// One owner-keyed resolution on a worker thread. The owner must be an
+/// active account; organization/team context has no meaning for an agent
+/// credential and is not consulted.
+fn resolve_repository_for_owner_on(
+    state: &Mutex<AuthorityState>,
+    deployment: &DeploymentRoot,
+    owner_user_id: &str,
+) -> Result<PersonalRepositoryResolution, RepositoryAuthorizationError> {
+    let guard = lock_authority(state);
+    let user = match guard.store.user(owner_user_id) {
+        Ok(Some(user)) => user,
+        Ok(None) => return Err(RepositoryAuthorizationError::AuthenticationFailed),
+        Err(AccountsError::InconsistentSchema(_)) => {
+            return Err(RepositoryAuthorizationError::InvalidRegistry)
+        }
+        Err(_) => return Err(RepositoryAuthorizationError::AccountsUnavailable),
+    };
+    if user.status != "active" {
+        return Err(RepositoryAuthorizationError::AuthenticationFailed);
+    }
+    resolution_for_owner(&guard.store, deployment, &user.user_id, &user.principal_id)
 }
 
 /// Validates one active registry row and produces the verified binding.

@@ -289,19 +289,16 @@ function SessionsPanel({ principal }: { principal: AuthPrincipal }) {
 
   return (
     <div className={styles.view}>
-      <header className={styles.viewHeader}>
-        <p className={styles.eyebrow}>Sessions</p>
-        <h2 className={styles.heading}>Active sessions</h2>
-        <p className={styles.lede}>
-          Every browser signed in to this account. Revoke one you no longer use.
-        </p>
-      </header>
-
       <section className={styles.panel} aria-labelledby="sessions-panel-title">
         <div className={styles.panelHeader}>
-          <h3 id="sessions-panel-title" className={styles.panelTitle}>
-            Your sessions
-          </h3>
+          <div className={styles.panelHeadingGroup}>
+            <h2 id="sessions-panel-title" className={styles.panelTitle}>
+              Your sessions
+            </h2>
+            {data !== undefined && (
+              <span className={styles.countPill}>{sessions.length} active</span>
+            )}
+          </div>
           <button
             type="button"
             className={styles.secondary}

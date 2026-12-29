@@ -84,14 +84,20 @@ export function SynapsePulses({
   }, [edges, model, emphasisIds, selectedId]);
 
   const pulsesRef = useRef<Pulse[] | null>(null);
-  if (pulsesRef.current === null) {
-    pulsesRef.current = Array.from({ length: count }, (_, i) => ({
-      edgeIndex: i % Math.max(1, edges.length),
-      progress: (i / count) * 0.7,
-      speed: 0.25 + ((i * 37) % 11) / 60,
-      restUntil: 0,
-      dir: 1,
-    }));
+  // The pulse count depends on the viewport and the graph can shrink between
+  // frames, so the array is re-shaped whenever count changes and existing
+  // pulses are preserved where possible.
+  if (pulsesRef.current === null || pulsesRef.current.length !== count) {
+    const previous = pulsesRef.current;
+    pulsesRef.current = Array.from({ length: count }, (_, i) =>
+      previous?.[i] ?? {
+        edgeIndex: i % Math.max(1, edges.length),
+        progress: (i / count) * 0.7,
+        speed: 0.25 + ((i * 37) % 11) / 60,
+        restUntil: 0,
+        dir: 1 as const,
+      },
+    );
   }
 
   // Selection burst: redirect every pulse onto an emphasized relationship,
@@ -135,6 +141,7 @@ export function SynapsePulses({
       const mesh = pulseRefs.current[i];
       if (!mesh) continue;
       const pulse = pulses[i];
+      if (!pulse) continue;
 
       if (clockRef.current < pulse.restUntil || pulse.progress < 0) {
         mesh.visible = false;
@@ -163,6 +170,12 @@ export function SynapsePulses({
       }
 
       const edge = edges[pulse.edgeIndex];
+      if (!edge) {
+        // A shrunken graph invalidates the stored index; pick a live edge.
+        pulse.edgeIndex = ambientPool[Math.floor(Math.random() * ambientPool.length)] ?? 0;
+        pulse.progress = 0;
+        continue;
+      }
       const from = pulse.dir === 1
         ? model.nodes[edge.sourceIndex].position
         : model.nodes[edge.targetIndex].position;

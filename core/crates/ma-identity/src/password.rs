@@ -87,12 +87,19 @@ impl DeploymentRoot {
     /// [`DEFAULT_DEPLOYMENT_AUDIENCE`] when unset and must pass
     /// [`validate_audience_value`] either way.
     pub fn from_environment() -> Result<Self, IdentityError> {
-        let value = std::env::var(DEPLOYMENT_ROOT_ENV)
-            .map_err(|_| IdentityError::DeploymentRootUnavailable)?;
+        Self::from_lookup(|key| std::env::var(key))
+    }
+
+    fn from_lookup<F>(lookup: F) -> Result<Self, IdentityError>
+    where
+        F: Fn(&str) -> Result<String, std::env::VarError>,
+    {
+        let value =
+            lookup(DEPLOYMENT_ROOT_ENV).map_err(|_| IdentityError::DeploymentRootUnavailable)?;
         // A present but non-Unicode audience is invalid configuration, never a
         // reason to fall back to the default. The environment contents are
         // never included in the error.
-        let audience = match std::env::var(DEPLOYMENT_AUDIENCE_ENV) {
+        let audience = match lookup(DEPLOYMENT_AUDIENCE_ENV) {
             Ok(value) => value,
             Err(std::env::VarError::NotPresent) => DEFAULT_DEPLOYMENT_AUDIENCE.to_owned(),
             Err(std::env::VarError::NotUnicode(_)) => return Err(IdentityError::InvalidAudience),
@@ -118,20 +125,26 @@ impl DeploymentRoot {
         &self.audience
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(path: impl Into<PathBuf>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(path: impl Into<PathBuf>) -> Self {
         Self::for_test_with_audience(path, DEFAULT_DEPLOYMENT_AUDIENCE)
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test_with_audience(
-        path: impl Into<PathBuf>,
-        audience: impl Into<String>,
-    ) -> Self {
-        Self {
-            path: path.into(),
-            audience: audience.into(),
-        }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_with_audience(path: impl Into<PathBuf>, audience: impl Into<String>) -> Self {
+        let path = path.into();
+        let audience = audience.into();
+        Self::from_configured(path, audience).expect(
+            "DeploymentRoot::for_test_with_audience requires an absolute path and valid audience",
+        )
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_lookup_for_test<F>(lookup: F) -> Result<Self, IdentityError>
+    where
+        F: Fn(&str) -> Result<String, std::env::VarError>,
+    {
+        Self::from_lookup(lookup)
     }
 }
 

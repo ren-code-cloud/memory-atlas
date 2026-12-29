@@ -233,9 +233,34 @@ fn table_list(conn: &Connection) -> Result<Vec<TableListRow>, RepositoryError> {
     })?;
     let mut result = Vec::new();
     for row in rows {
-        result.push(row?);
+        let entry: TableListRow = row?;
+        if !is_optional_overlay(&entry.0) {
+            result.push(entry);
+        }
     }
     Ok(result)
+}
+
+/// The MVP-02 keyword index is a derived, disposable overlay with its own
+/// use-time validation. It is not part of the trusted foundation baseline, so
+/// its presence, absence or damage never changes schema classification.
+fn is_optional_overlay(name: &str) -> bool {
+    // MVP-03B: the durable indexing ledger follows the same disposable,
+    // classifier-invisible overlay pattern as the FTS5 index.
+    name == "search_meta"
+        || name == "search_documents"
+        || name.starts_with("search_fts")
+        || name == "personal_index_control"
+        || name == "personal_index_jobs"
+        || name == "personal_index_audit"
+        || name == "personal_index_jobs_claim"
+        // MA-MVP-C: durable agent proposal drafts are a disposable overlay
+        // with use-time owner-binding validation, like the indexes above.
+        || name == "agent_proposals"
+        // MA-DAILY-05: optional project registry and explicit workspace mappings.
+        || name == "projects"
+        || name == "project_workspace_mappings"
+        || name == "idx_project_workspace_mappings_project"
 }
 
 /// Index name, uniqueness, origin (primary key, unique constraint or created)
@@ -274,7 +299,10 @@ fn schema_objects(conn: &Connection) -> Result<Vec<SchemaObject>, RepositoryErro
     })?;
     let mut result = Vec::new();
     for row in rows {
-        result.push(row?);
+        let entry: SchemaObject = row?;
+        if !is_optional_overlay(&entry.1) {
+            result.push(entry);
+        }
     }
     Ok(result)
 }

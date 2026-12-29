@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ma_identity::{DeploymentRoot, SessionSecret, DEPLOYMENT_AUDIENCE_ENV, DEPLOYMENT_ROOT_ENV};
+use ma_identity::{DeploymentRoot, PasswordAuthority, SessionSecret};
 use rusqlite::{params, Connection};
 
 use super::access::{
@@ -18,9 +18,10 @@ use super::access::{
 };
 use super::identity::RepositoryIdentityRecord;
 use super::paths::PathValidationError;
+use super::personal::{Error as PersonalError, Request as PersonalRequest};
 use super::tests::{
     accounts_database_path, database_path, locked_layout, opened_layout, tree_inventory,
-    write_v2_database, BindingFixture, EnvGuard, ENV_LOCK,
+    write_v2_database, BindingFixture,
 };
 use super::writer_lock::acquire_repository_writer_lock;
 use super::RepositoryError;
@@ -104,14 +105,7 @@ fn ins03_a_different_configured_audience_is_rejected() {
     let mut fixture = BindingFixture::create("ins-03");
     let root = fixture.deployment_root().to_path_buf();
     let authority = Arc::new(fixture.take_authority());
-    let deployment = {
-        let _environment = ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _root_guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, &root.to_string_lossy());
-        let _audience_guard = EnvGuard::set(DEPLOYMENT_AUDIENCE_ENV, "another-service");
-        DeploymentRoot::from_environment().expect("deployment")
-    };
+    let deployment = DeploymentRoot::for_test_with_audience(root, "another-service");
     let error = match PersonalRepositoryService::new(deployment, authority) {
         Ok(_) => panic!("a different audience must be rejected"),
         Err(error) => error,
@@ -1015,7 +1009,41 @@ async fn metrics_are_fixed_aggregate_gauges_without_identity_or_path_labels() {
             .await,
         Err(RepositoryAccessError::AuthenticationRequired)
     );
-    assert_eq!(service.metrics().await.unwrap(), before);
+    // Gauges are unchanged by a rejected resolve; aggregate diagnostics
+    // legitimately count it (MA-RUNTIME-R1).
+    let after_unknown = service.metrics().await.unwrap();
+    assert_eq!(
+        (
+            after_unknown.opening,
+            after_unknown.ready,
+            after_unknown.draining,
+            after_unknown.active_workers,
+            after_unknown.admitted_waiters,
+            after_unknown.admitted_inspections,
+            after_unknown.available_repository_slots,
+            after_unknown.available_opening_slots,
+            after_unknown.closing,
+        ),
+        (
+            before.opening,
+            before.ready,
+            before.draining,
+            before.active_workers,
+            before.admitted_waiters,
+            before.admitted_inspections,
+            before.available_repository_slots,
+            before.available_opening_slots,
+            before.closing,
+        )
+    );
+    assert_eq!(
+        after_unknown.diagnostics.outcomes_authentication_required,
+        before.diagnostics.outcomes_authentication_required + 1
+    );
+    assert_eq!(
+        after_unknown.diagnostics.resolve.count,
+        before.diagnostics.resolve.count + 1
+    );
     assert_eq!(
         service.inspect_personal_repository(&session).await,
         Ok(PersonalRepositoryStatus::Ready)
@@ -1483,4 +1511,382 @@ mod approvals {
         assert!(s.approval(&k, recover(&r)).await.is_err());
         assert!(s.inspect_personal_repository(&k).await.is_err());
     }
+}
+
+// -- MA-RUNTIME-R1 deterministic admission/execution tests --------------------
+
+/// RT1-1: a request queued behind a gated worker expires on its admission
+/// deadline (never on execution), and every permit returns afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_admission_expiry_under_gated_worker_releases_permits() {
+    let mut fixture = BindingFixture::create("rt1-admission-expiry");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    // The gate pauses after execution starts (after-revalidate), so the
+    // first request survives on its execution budget while the second
+    // caller's admission budget expires on the serial queue.
+    let gate = WorkerGate::after_revalidate();
+    let service = Arc::new(
+        gated_service(&mut fixture, &gate)
+            .with_deadline_pair(Duration::from_secs(2), Duration::from_secs(10)),
+    );
+    assert_eq!(
+        service.inspect_personal_repository(&session).await,
+        Ok(PersonalRepositoryStatus::Ready)
+    );
+    let release = gate.release_guard();
+    let first = tokio::spawn({
+        let service = service.clone();
+        let session = session.clone();
+        async move { service.inspect_personal_repository(&session).await }
+    });
+    tokio::task::block_in_place(|| gate.wait_entered(1));
+    // Second caller queues on the serial lock behind the gated worker;
+    // its 2s admission budget must expire as RepositoryBusy.
+    assert_eq!(
+        service.inspect_personal_repository(&session).await,
+        Err(RepositoryAccessError::RepositoryBusy)
+    );
+    let diagnostics = service.diagnostics();
+    assert!(diagnostics.outcomes_admission_timeout >= 1);
+    assert!(diagnostics.serial_queue_wait.count >= 1);
+    release.release();
+    assert_eq!(join(first).await, Ok(PersonalRepositoryStatus::Ready));
+    await_permits(&service, 64).await;
+    assert_eq!(
+        service.inspect_personal_repository(&session).await,
+        Ok(PersonalRepositoryStatus::Ready)
+    );
+    await_permits(&service, 64).await;
+}
+
+/// RT1-2: genuine saturation rejects immediately with CapacityExceeded and
+/// does not grow any queue (staged permits prove no hidden admission).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_genuine_saturation_rejects_immediately_without_queue_growth() {
+    let mut fixture = BindingFixture::create("rt1-saturation");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let gate = WorkerGate::before_open();
+    let service = Arc::new(gated_service(&mut fixture, &gate));
+    let release = gate.release_guard();
+    let mut tasks = Vec::new();
+    for i in 1..=8usize {
+        let caller = service.clone();
+        let session = session.clone();
+        tasks.push(tokio::spawn(async move {
+            caller.inspect_personal_repository(&session).await
+        }));
+        await_permits(&service, 64 - i).await;
+    }
+    tokio::task::block_in_place(|| gate.wait_entered(1));
+    let started = Instant::now();
+    assert_eq!(
+        service.inspect_personal_repository(&session).await,
+        Err(RepositoryAccessError::CapacityExceeded)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "capacity rejection must be immediate, not queued"
+    );
+    assert_eq!(service.available_permits(), 56);
+    release.release();
+    for task in tasks {
+        assert_eq!(join(task).await, Ok(PersonalRepositoryStatus::Ready));
+    }
+    await_permits(&service, 64).await;
+    assert!(service.diagnostics().outcomes_capacity >= 1);
+}
+
+/// RT1-3: sequential requests on one repository never leak permits.
+#[tokio::test]
+async fn rt1_sequential_requests_release_permits_each_time() {
+    let mut fixture = BindingFixture::create("rt1-sequential");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let service = service(&mut fixture);
+    for _ in 0..5 {
+        assert_eq!(
+            service.inspect_personal_repository(&session).await,
+            Ok(PersonalRepositoryStatus::Ready)
+        );
+        assert_eq!(service.available_permits(), 64);
+        let listed = service
+            .memory(
+                &session,
+                PersonalRequest::List {
+                    project: None,
+                    scope: None,
+                    after: None,
+                    limit: Some(10),
+                },
+            )
+            .await;
+        assert!(matches!(
+            listed,
+            Ok(super::personal::Response::Listed { .. })
+        ));
+        assert_eq!(service.available_permits(), 64);
+    }
+    let diagnostics = service.diagnostics();
+    assert_eq!(diagnostics.outcomes_success, 10);
+    assert!(diagnostics.resolve.count >= 30);
+    // Exactly the five memory operations pass through the live-owner
+    // fence; inspections carry no worker job.
+    assert_eq!(diagnostics.fence_check.count, 5);
+    assert_eq!(diagnostics.worker_list.count, 5);
+}
+
+/// RT1-4: concurrent callers on one repository complete serially with
+/// correct results and no deadlock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_concurrent_requests_complete_serially() {
+    let mut fixture = BindingFixture::create("rt1-concurrent");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let gate = WorkerGate::before_open();
+    let service = Arc::new(gated_service(&mut fixture, &gate));
+    let release = gate.release_guard();
+    let mut tasks = Vec::new();
+    // Stage admissions so the identity executor's separate ingress bound
+    // cannot mask repository concurrency (the ins19 pattern).
+    for i in 1..=4usize {
+        let caller = service.clone();
+        let session = session.clone();
+        tasks.push(tokio::spawn(async move {
+            caller.inspect_personal_repository(&session).await
+        }));
+        await_permits(&service, 64 - i).await;
+    }
+    tokio::task::block_in_place(|| gate.wait_entered(1));
+    release.release();
+    for task in tasks {
+        assert_eq!(join(task).await, Ok(PersonalRepositoryStatus::Ready));
+    }
+    await_permits(&service, 64).await;
+    assert_eq!(gate.commands_processed(), 4);
+}
+
+/// RT1-5: permits return after an injected operational error and after
+/// caller cancellation while queued.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_permit_release_after_error_and_cancellation_while_queued() {
+    let mut fixture = BindingFixture::create("rt1-release");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let authority = Arc::new(fixture.take_authority());
+    // Phase A: injected operational error after admission. An external
+    // writer holds the repository before any worker exists, the open
+    // fails, and capacity still returns (the ins18 pattern).
+    let plain = PersonalRepositoryService::new(fixture.deployment().clone(), authority.clone())
+        .expect("plain service");
+    assert_eq!(plain.available_permits(), 64);
+    let held = acquire_repository_writer_lock(&binding, fixture.deployment()).expect("hold");
+    assert_eq!(
+        plain.inspect_personal_repository(&session).await,
+        Err(RepositoryAccessError::RepositoryBusy)
+    );
+    assert_eq!(plain.available_permits(), 64);
+    drop(held);
+    assert_eq!(
+        plain.inspect_personal_repository(&session).await,
+        Ok(PersonalRepositoryStatus::Ready)
+    );
+    assert_eq!(plain.available_permits(), 64);
+    drop(plain);
+    // Phase B: caller cancellation while queued behind a gated worker.
+    let gate = WorkerGate::before_open();
+    let service = Arc::new(
+        PersonalRepositoryService::new(fixture.deployment().clone(), authority)
+            .expect("gated service")
+            .with_worker_gate(gate.clone()),
+    );
+    let release = gate.release_guard();
+    let start = || {
+        let service = service.clone();
+        let session = session.clone();
+        tokio::spawn(async move { service.inspect_personal_repository(&session).await })
+    };
+    let first = start();
+    tokio::task::block_in_place(|| gate.wait_entered(1));
+    let queued = start();
+    await_permits(&service, 62).await;
+    queued.abort();
+    assert!(queued.await.unwrap_err().is_cancelled());
+    await_permits(&service, 63).await;
+    release.release();
+    assert_eq!(join(first).await, Ok(PersonalRepositoryStatus::Ready));
+    await_permits(&service, 64).await;
+}
+
+/// RT1-6: execution is separable from admission. The worker pauses after
+/// execution has started (post-confirmation) for longer than the whole
+/// admission budget; the request still completes once released, because
+/// its execution deadline runs from confirmation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_execution_outlives_admission_and_completes_after_release() {
+    let mut fixture = BindingFixture::create("rt1-execution-split");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let gate = WorkerGate::after_revalidate();
+    let service = Arc::new(
+        gated_service(&mut fixture, &gate)
+            .with_deadline_pair(Duration::from_secs(2), Duration::from_secs(10)),
+    );
+    // Warm the physical open (Open path; the after-revalidate gate is
+    // not entered) well inside the admission budget.
+    assert_eq!(
+        service.inspect_personal_repository(&session).await,
+        Ok(PersonalRepositoryStatus::Ready)
+    );
+    let release = gate.release_guard();
+    let pending = tokio::spawn({
+        let service = service.clone();
+        let session = session.clone();
+        async move { service.inspect_personal_repository(&session).await }
+    });
+    tokio::task::block_in_place(|| gate.wait_entered(1));
+    // The revalidating worker is paused after execution started (the
+    // supervisor deadline was extended to the execution deadline at
+    // confirmation). Past the whole 2s admission budget the request
+    // must still be pending: under the old coupled deadline it would
+    // already have failed RepositoryBusy.
+    let mut pending = pending;
+    let outcome = tokio::time::timeout(Duration::from_secs(3), &mut pending).await;
+    assert!(
+        outcome.is_err(),
+        "execution must not be bounded by the admission deadline"
+    );
+    release.release();
+    assert_eq!(join(pending).await, Ok(PersonalRepositoryStatus::Ready));
+    await_permits(&service, 64).await;
+    assert_eq!(service.diagnostics().outcomes_admission_timeout, 0);
+}
+
+/// RT1-7: an operationally failing fence is Unavailable (503-class),
+/// never Denied; a revoked session is Unauthorized (401-class), never
+/// conflated with storage failures.
+#[tokio::test]
+async fn rt1_fence_operational_failure_is_unavailable_not_denied() {
+    let mut fixture = BindingFixture::create("rt1-fence");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let authority = Arc::new(fixture.take_authority());
+    let service = PersonalRepositoryService::new(fixture.deployment().clone(), authority.clone())
+        .expect("matching service");
+    let list = || PersonalRequest::List {
+        project: None,
+        scope: None,
+        after: None,
+        limit: Some(10),
+    };
+    // Simulate an operationally unavailable fence deterministically: an
+    // external RESERVED lock on the accounts database makes the fence's
+    // IMMEDIATE transaction fail busy (the store connection then reports
+    // an operational accounts error, bounded by its 5s busy timeout),
+    // while session resolves (reads) still succeed. No cross-crate test
+    // seam is needed, and no production cfg(test) hook is introduced.
+    let locked = Connection::open(accounts_database_path(fixture.deployment_root()))
+        .expect("raw accounts connection");
+    locked
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("hold accounts writer lock");
+    assert!(matches!(
+        service.memory(&session, list()).await,
+        Err(PersonalError::Unavailable)
+    ));
+    locked
+        .execute_batch("ROLLBACK")
+        .expect("release accounts lock");
+    drop(locked);
+    // Once the lock clears, the same call succeeds.
+    assert!(matches!(
+        service.memory(&session, list()).await,
+        Ok(super::personal::Response::Listed { .. })
+    ));
+    // Genuine revocation stays distinct.
+    authority.logout(session.expose_secret()).expect("revoke");
+    assert!(matches!(
+        service.memory(&session, list()).await,
+        Err(PersonalError::Unauthorized)
+    ));
+    await_permits(&service, 64).await;
+}
+
+/// RT1-8: reopening the deployment (new authority + service) after
+/// revocation denies the pre-restart secret while a fresh login works.
+/// Process-restart session persistence itself is covered by
+/// `sigterm_shutdown_and_restart_preserve_the_account` in
+/// ma-server's auth_runtime_lifecycle tests.
+#[tokio::test]
+async fn rt1_restart_reopen_stale_secret_denied_new_secret_works() {
+    let mut fixture = BindingFixture::create("rt1-restart");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let stale = presented(&fixture);
+    let first = service(&mut fixture);
+    assert_eq!(
+        first.inspect_personal_repository(&stale).await,
+        Ok(PersonalRepositoryStatus::Ready)
+    );
+    drop(first);
+    let authority = PasswordAuthority::open(fixture.deployment()).expect("reopen authority");
+    authority
+        .logout(stale.expose_secret())
+        .expect("revoke stale");
+    let issued = authority
+        .login(
+            "ada@example.test",
+            "correct horse battery staple",
+            None,
+            super::tests::AUDIENCE,
+        )
+        .expect("fresh login");
+    let fresh = SessionSecret::from_presented(issued.secret().expose_secret()).expect("fresh");
+    let reopened =
+        PersonalRepositoryService::new(fixture.deployment().clone(), Arc::new(authority))
+            .expect("reopened service");
+    assert_eq!(
+        reopened.inspect_personal_repository(&stale).await,
+        Err(RepositoryAccessError::AuthenticationRequired)
+    );
+    assert_eq!(
+        reopened.inspect_personal_repository(&fresh).await,
+        Ok(PersonalRepositoryStatus::Ready)
+    );
+}
+
+/// RT1-10 (service half): small custom deadlines are honored. The
+/// runtime-config validation half lives in runtime/tests.rs
+/// (`rt1_timeout_config_validation_rejects_zero_and_over_max`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_small_custom_admission_deadline_is_honored() {
+    let mut fixture = BindingFixture::create("rt1-small-deadline");
+    let binding = fixture.binding();
+    opened_layout(&fixture, &binding);
+    let session = presented(&fixture);
+    let gate = WorkerGate::before_open();
+    let service = Arc::new(
+        gated_service(&mut fixture, &gate)
+            .with_deadline_pair(Duration::from_millis(150), Duration::from_secs(10)),
+    );
+    let release = gate.release_guard();
+    let started = Instant::now();
+    assert_eq!(
+        service.inspect_personal_repository(&session).await,
+        Err(RepositoryAccessError::RepositoryBusy)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the small admission deadline must bound the wait"
+    );
+    release.release();
+    await_permits(&service, 64).await;
 }

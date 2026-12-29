@@ -3,15 +3,13 @@
 //! Every test uses a private in-memory or uniquely owned temporary SQLite
 //! database. No production root, database or credential is touched.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use ma_identity::{
     BootstrapRequest, DeploymentRoot, PasswordAuthority, PersonalRepositoryResolution,
-    VerifiedRepositoryBinding, DEPLOYMENT_AUDIENCE_ENV, DEPLOYMENT_ROOT_ENV,
+    VerifiedRepositoryBinding,
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -1300,32 +1298,6 @@ const PASS: &str = "correct horse battery staple";
 pub(super) const AUDIENCE: &str = "memory-atlas";
 const ACTIVATED: &str = "2026-12-19T12:00:00Z";
 
-/// Serializes the tests that read or write the deployment environment.
-pub(super) static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-/// Restores one environment variable when dropped.
-pub(super) struct EnvGuard {
-    key: &'static str,
-    previous: Option<OsString>,
-}
-
-impl EnvGuard {
-    pub(super) fn set(key: &'static str, value: &str) -> Self {
-        let previous = std::env::var_os(key);
-        std::env::set_var(key, value);
-        Self { key, previous }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => std::env::set_var(self.key, value),
-            None => std::env::remove_var(self.key),
-        }
-    }
-}
-
 /// Minimal executor for the one completion future used here.
 ///
 /// `tokio::sync::oneshot` needs no runtime, so the future is driven by thread
@@ -1365,16 +1337,8 @@ pub(super) struct BindingFixture {
 
 impl BindingFixture {
     pub(super) fn create(tag: &str) -> Self {
-        let _lock = ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let root = crate::test_support::TestRoot::create(tag);
-        let _root = EnvGuard::set(
-            DEPLOYMENT_ROOT_ENV,
-            root.path().to_str().expect("utf-8 fixture path"),
-        );
-        let _audience = EnvGuard::set(DEPLOYMENT_AUDIENCE_ENV, AUDIENCE);
-        let deployment = DeploymentRoot::from_environment().expect("deployment root");
+        let deployment = DeploymentRoot::for_test_with_audience(root.path(), AUDIENCE);
         let authority = PasswordAuthority::initialize(&deployment).expect("initialize authority");
         let bootstrap = authority
             .bootstrap_first_account(&BootstrapRequest::new(
@@ -2787,14 +2751,7 @@ fn b02_wrong_deployment_is_rejected_before_filesystem_inspection() {
     let fixture = BindingFixture::create("lock-deployment");
     let binding = fixture.binding();
     let unrelated = crate::test_support::TestRoot::create("lock-unrelated");
-    let _env_lock = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _root = EnvGuard::set(
-        DEPLOYMENT_ROOT_ENV,
-        unrelated.path().to_str().expect("utf-8 path"),
-    );
-    let deployment = DeploymentRoot::from_environment().expect("deployment");
+    let deployment = DeploymentRoot::for_test_with_audience(unrelated.path(), AUDIENCE);
 
     let error = lock_error(acquire_repository_writer_lock(&binding, &deployment));
 
@@ -3222,15 +3179,8 @@ fn o02_trusted_paths_and_contention_are_enforced_before_opening() {
     let binding = fixture.binding();
     opened_layout(&fixture, &binding);
     {
-        let _env_lock = ENV_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let unrelated = crate::test_support::TestRoot::create("opening-unrelated");
-        let _root = EnvGuard::set(
-            DEPLOYMENT_ROOT_ENV,
-            unrelated.path().to_str().expect("utf-8 path"),
-        );
-        let deployment = DeploymentRoot::from_environment().expect("deployment");
+        let deployment = DeploymentRoot::for_test_with_audience(unrelated.path(), AUDIENCE);
         let error = open_error(open_existing_repository(&binding, &deployment));
         assert!(matches!(
             error,

@@ -46,6 +46,7 @@ mod credential;
 mod email;
 mod error;
 mod ids;
+mod integration;
 mod migrations;
 mod password;
 mod provisioning;
@@ -72,6 +73,7 @@ pub use clock::{add_seconds, canonical_timestamp, now_timestamp};
 pub use credential::validate_password_credential_material;
 pub use email::{EmailError, EmailIdentifier};
 pub use error::AccountsError;
+pub use integration::{integration_token_hash, IntegrationRecord};
 pub use password::{
     PasswordCredential, PasswordError, PasswordPolicy, PasswordVerification, ARGON2_ITERATIONS,
     ARGON2_MEMORY_KIB, ARGON2_OUTPUT_BYTES, ARGON2_PARALLELISM, ARGON2_SALT_BYTES,
@@ -80,8 +82,8 @@ pub use password::{
 };
 pub use provisioning::{ActivationEvidence, DecisionFence, RepositoryReservation};
 pub use rate_limit::{
-    delay_after_threshold, progressive_delay_seconds, AuthenticationReservation, AUTHENTICATION_WINDOW_SECONDS,
-    RateLimitReservation, MAX_PROGRESSIVE_DELAY_SECONDS,
+    delay_after_threshold, progressive_delay_seconds, AuthenticationReservation,
+    RateLimitReservation, AUTHENTICATION_WINDOW_SECONDS, MAX_PROGRESSIVE_DELAY_SECONDS,
 };
 pub use schema::{
     ACCOUNTS_APPLICATION_ID, ACCOUNTS_DB_FILENAME, ACCOUNTS_LOCK_RELATIVE_PATH,

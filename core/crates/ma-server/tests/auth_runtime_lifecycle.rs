@@ -278,6 +278,15 @@ fn free_loopback_port() -> u16 {
 
 /// Spawns the actual runtime and waits for bounded readiness.
 async fn start_server(root: &Path) -> (ServerGuard, String, reqwest::Client) {
+    start_server_with(root, &[]).await
+}
+
+/// Spawns the actual runtime with extra environment entries and waits for
+/// bounded readiness.
+async fn start_server_with(
+    root: &Path,
+    envs: &[(&str, &str)],
+) -> (ServerGuard, String, reqwest::Client) {
     let port = free_loopback_port();
     let origin = format!("http://127.0.0.1:{port}");
     let bind = format!("127.0.0.1:{port}");
@@ -290,6 +299,9 @@ async fn start_server(root: &Path) -> (ServerGuard, String, reqwest::Client) {
         .arg(OsStr::new("--origin"))
         .arg(&origin)
         .stdin(Stdio::null());
+    for (name, value) in envs {
+        command.env(name, value);
+    }
     let guard = ServerGuard::spawn(command);
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -307,6 +319,45 @@ async fn start_server(root: &Path) -> (ServerGuard, String, reqwest::Client) {
         }
     }
     (guard, origin, client)
+}
+
+/// A loopback TCP listener that counts accepted connections. The background
+/// accept thread ends when the process exits.
+fn counting_listener() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("counting listener");
+    let port = listener.local_addr().expect("address").port();
+    let count = std::sync::Arc::new(AtomicUsize::new(0));
+    let observed = std::sync::Arc::clone(&count);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(_) => {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    (port, count)
+}
+
+/// Runs `ma-auth serve` with explicit values and optional extra flags.
+fn run_serve(root: &Path, bind: &str, origin: &str, extra: &[&str]) -> ChildOutcome {
+    let mut values: Vec<std::ffi::OsString> = vec![
+        "serve".into(),
+        "--data-root".into(),
+        root.as_os_str().to_owned(),
+        "--bind".into(),
+        bind.into(),
+        "--origin".into(),
+        origin.into(),
+    ];
+    for value in extra {
+        values.push((*value).into());
+    }
+    let arguments: Vec<&OsStr> = values.iter().map(std::ffi::OsString::as_os_str).collect();
+    run_binary(&arguments, None)
 }
 
 #[test]
@@ -822,4 +873,399 @@ async fn fresh_login_after_restart_succeeds() {
         .await
         .expect("me");
     assert_eq!(response.status().as_u16(), 200);
+}
+
+// -- MVP-02A standalone runtime ------------------------------------------------
+
+#[tokio::test]
+async fn standalone_health_and_readiness_are_public_and_sanitized() {
+    let root = TestRoot::create("standalone-health");
+    assert!(init(root.path()).succeeded());
+    let (_server, origin, client) = start_server(root.path()).await;
+
+    let response = client
+        .get(format!("{origin}/health"))
+        .send()
+        .await
+        .expect("health");
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    let health = response.text().await.expect("health body");
+    assert_eq!(health, r#"{"status":"ok","service":"memory-atlas"}"#);
+
+    let response = client
+        .get(format!("{origin}/ready"))
+        .send()
+        .await
+        .expect("ready");
+    assert_eq!(response.status().as_u16(), 200);
+    let readiness = response.text().await.expect("ready body");
+    assert_eq!(readiness, r#"{"status":"ready","service":"memory-atlas"}"#);
+
+    let root_text = root.path().to_string_lossy().into_owned();
+    for body in [health, readiness] {
+        assert!(!body.contains(&root_text), "no deployment path");
+        assert!(!body.contains("accounts"), "no storage details");
+        assert!(!body.contains(PASSWORD), "no credential");
+    }
+}
+
+#[tokio::test]
+async fn standalone_ignores_database_url_and_ai_configuration() {
+    use std::sync::atomic::Ordering;
+
+    let root = TestRoot::create("standalone-noexternal");
+    assert!(init(root.path()).succeeded());
+    let (database_port, database_connections) = counting_listener();
+    let (ai_port, ai_connections) = counting_listener();
+    let database_url = format!("postgres://standalone:standalone@127.0.0.1:{database_port}/never");
+    let ai_url = format!("http://127.0.0.1:{ai_port}");
+    let (_server, origin, client) = start_server_with(
+        root.path(),
+        &[("DATABASE_URL", &database_url), ("AI_BASE_URL", &ai_url)],
+    )
+    .await;
+
+    let response = client
+        .get(format!("{origin}/health"))
+        .send()
+        .await
+        .expect("health");
+    assert_eq!(response.status().as_u16(), 200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        database_connections.load(Ordering::SeqCst),
+        0,
+        "the standalone runtime must never connect to PostgreSQL"
+    );
+    assert_eq!(
+        ai_connections.load(Ordering::SeqCst),
+        0,
+        "the standalone runtime must never connect to AI services"
+    );
+}
+
+#[tokio::test]
+async fn standalone_occupied_port_is_rejected_cleanly() {
+    let root = TestRoot::create("standalone-port");
+    assert!(init(root.path()).succeeded());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("hold port");
+    let port = listener.local_addr().expect("address").port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let outcome = run_serve(root.path(), &format!("127.0.0.1:{port}"), &origin, &[]);
+    assert!(!outcome.succeeded(), "an occupied port must fail startup");
+    let diagnostics = outcome.combined();
+    assert!(
+        diagnostics.contains("cannot bind"),
+        "actionable bind diagnostic: {diagnostics}"
+    );
+    assert!(
+        !diagnostics.contains(&root.path().to_string_lossy().into_owned()),
+        "no deployment path in diagnostics"
+    );
+    drop(listener);
+}
+
+#[tokio::test]
+async fn standalone_invalid_deployment_and_configuration_are_rejected() {
+    // A missing accounts store fails closed and is never created.
+    let empty = TestRoot::create("standalone-empty");
+    let port = free_loopback_port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let outcome = run_serve(empty.path(), &format!("127.0.0.1:{port}"), &origin, &[]);
+    assert!(
+        !outcome.succeeded(),
+        "serve must require an initialized store"
+    );
+    assert!(
+        !empty.path().join("accounts.sqlite3").exists(),
+        "serve never creates the accounts database"
+    );
+    assert!(!outcome
+        .combined()
+        .contains(&empty.path().to_string_lossy().into_owned()));
+
+    // A relative deployment root is rejected before binding.
+    let outcome = run_serve(
+        Path::new("relative-root"),
+        "127.0.0.1:0",
+        "http://127.0.0.1:9003",
+        &[],
+    );
+    assert!(!outcome.succeeded(), "relative roots are rejected");
+
+    // A non-loopback origin is rejected in loopback HTTP cookie mode.
+    let root = TestRoot::create("standalone-origin");
+    assert!(init(root.path()).succeeded());
+    let outcome = run_serve(root.path(), "127.0.0.1:0", "http://example.com", &[]);
+    assert!(!outcome.succeeded(), "foreign origins are rejected");
+
+    // A non-loopback bind requires the secure cookie mode.
+    let outcome = run_serve(root.path(), "0.0.0.0:0", "http://127.0.0.1:9003", &[]);
+    assert!(!outcome.succeeded(), "public binds need --secure");
+}
+
+#[tokio::test]
+async fn standalone_incompatible_accounts_schema_fails_closed() {
+    let root = TestRoot::create("standalone-schema");
+    assert!(init(root.path()).succeeded());
+    let database = root.path().join("accounts.sqlite3");
+    {
+        let connection = rusqlite::Connection::open(&database).expect("raw accounts connection");
+        connection
+            .pragma_update(None, "user_version", 999)
+            .expect("unsupported version");
+    }
+    let port = free_loopback_port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let outcome = run_serve(root.path(), &format!("127.0.0.1:{port}"), &origin, &[]);
+    assert!(
+        !outcome.succeeded(),
+        "an unsupported accounts schema must fail startup"
+    );
+    assert!(!outcome
+        .combined()
+        .contains(&root.path().to_string_lossy().into_owned()));
+    let connection = rusqlite::Connection::open(&database).expect("raw reopen");
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(
+        version, 999,
+        "serve never resets or migrates an incompatible database"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn standalone_restart_preserves_markdown_and_account() {
+    let root = TestRoot::create("standalone-restart");
+    assert!(init(root.path()).succeeded());
+    let project = root.path().join("workspace").join("project");
+    std::fs::create_dir_all(&project).expect("markdown directory");
+    let canonical = project.join("memory.md");
+    let bytes = b"---\nmemory_id: preserved\n---\ncanonical markdown body\n";
+    std::fs::write(&canonical, bytes).expect("markdown sentinel");
+
+    let (mut server, origin, client) = start_server(root.path()).await;
+    let cookies = login_via(&client, &origin).await;
+    let status = server.shutdown_with("TERM");
+    assert!(status.success(), "graceful SIGTERM exit must succeed");
+    let (stdout, stderr) = server.take_captured_output();
+    assert!(
+        stdout.contains("standalone runtime stopped"),
+        "the runtime reports a clean stop: {stdout}"
+    );
+    let diagnostics = format!("{stdout}\n{stderr}");
+    assert!(
+        !diagnostics.contains(PASSWORD),
+        "no password in diagnostics"
+    );
+    assert!(
+        !diagnostics.contains(cookies.session_value()),
+        "no session secret in diagnostics"
+    );
+    drop(server);
+
+    // Restart proves the accounts writer lock and repository workers released.
+    let (_restarted, origin, client) = start_server(root.path()).await;
+    let response = client
+        .get(format!("{origin}/api/auth/me"))
+        .header("cookie", cookies.session.expect("session"))
+        .send()
+        .await
+        .expect("me after restart");
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(
+        std::fs::read(&canonical).expect("sentinel survives"),
+        bytes,
+        "canonical Markdown is byte-preserved"
+    );
+}
+
+#[tokio::test]
+async fn standalone_personal_api_golden_path_over_the_actual_runtime() {
+    let root = TestRoot::create("standalone-api");
+    assert!(init(root.path()).succeeded());
+    let (mut server, origin, client) = start_server(root.path()).await;
+    let cookies = login_via(&client, &origin).await;
+    let session = cookies.session.clone().expect("session");
+    let csrf = cookies.csrf.clone().expect("csrf");
+    let csrf_value = cookies.csrf_value().to_owned();
+    let cookies_header = format!("{session}; {csrf}");
+
+    let response = client
+        .get(format!("{origin}/api/v1/repository"))
+        .header("cookie", &cookies_header)
+        .send()
+        .await
+        .expect("repository");
+    assert_eq!(response.status().as_u16(), 200);
+
+    let response = client
+        .post(format!("{origin}/api/v1/repository/provision"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .send()
+        .await
+        .expect("provision");
+    assert_eq!(response.status().as_u16(), 200);
+
+    let response = client
+        .post(format!("{origin}/api/v1/index/rebuild"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .send()
+        .await
+        .expect("index rebuild");
+    assert_eq!(response.status().as_u16(), 200);
+
+    let draft = serde_json::json!({
+        "title": "Socket memory", "summary": "socket summary",
+        "content": "socket keyword body", "knowledgeType": "lesson",
+        "importance": "medium", "tags": ["socket"]
+    });
+    let response = client
+        .post(format!("{origin}/api/v1/memories"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .json(&serde_json::json!({ "draft": draft }))
+        .send()
+        .await
+        .expect("create");
+    assert_eq!(response.status().as_u16(), 201);
+    let proposal: serde_json::Value = response.json().await.expect("proposal");
+    let token = proposal["token"].as_str().expect("token").to_owned();
+    let memory = proposal["memory"].as_str().expect("memory").to_owned();
+
+    let response = client
+        .post(format!("{origin}/api/v1/proposals/{token}/present"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .json(&serde_json::json!({ "action": "approve" }))
+        .send()
+        .await
+        .expect("present");
+    assert_eq!(response.status().as_u16(), 200);
+    let presented: serde_json::Value = response.json().await.expect("presented");
+    assert!(presented["presentation"].as_str().unwrap_or("").len() > 1);
+
+    let response = client
+        .post(format!("{origin}/api/v1/proposals/{token}/decide"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .header("idempotency-key", "socket-key")
+        .json(&serde_json::json!({ "decision": "approve" }))
+        .send()
+        .await
+        .expect("decide");
+    assert_eq!(response.status().as_u16(), 200);
+
+    let response = client
+        .post(format!("{origin}/api/v1/proposals/{token}/publish"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .send()
+        .await
+        .expect("publish");
+    assert_eq!(response.status().as_u16(), 200);
+    let saved: serde_json::Value = response.json().await.expect("saved");
+    assert_eq!(saved["memory"], memory.as_str());
+    assert_eq!(saved["revision"], 1);
+
+    let response = client
+        .get(format!("{origin}/api/v1/memories/{memory}"))
+        .header("cookie", &cookies_header)
+        .send()
+        .await
+        .expect("read");
+    assert_eq!(response.status().as_u16(), 200);
+    let detail: serde_json::Value = response.json().await.expect("detail");
+    assert_eq!(detail["content"], "socket keyword body");
+
+    let response = client
+        .post(format!("{origin}/api/v1/memories/search"))
+        .header("cookie", &cookies_header)
+        .header("origin", &origin)
+        .header("x-csrf-token", &csrf_value)
+        .json(&serde_json::json!({ "query": "socket keyword" }))
+        .send()
+        .await
+        .expect("search");
+    assert_eq!(response.status().as_u16(), 200);
+    let results: serde_json::Value = response.json().await.expect("results");
+    assert_eq!(results["results"].as_array().expect("results").len(), 1);
+
+    #[cfg(unix)]
+    {
+        let status = server.shutdown_with("TERM");
+        assert!(status.success(), "graceful SIGTERM exit must succeed");
+    }
+    #[cfg(not(unix))]
+    drop(server);
+}
+
+#[tokio::test]
+async fn standalone_readiness_transitions_to_not_ready_after_shutdown() {
+    use ma_identity::{DeploymentRoot, PasswordAuthority};
+    use ma_server::auth::{initialize_local_deployment, AuthConfig, CookieMode};
+    use ma_server::standalone::{router, StandaloneState};
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let root = TestRoot::create("standalone-ready-state");
+    let deployment = DeploymentRoot::for_test_with_audience(root.path(), "memory-atlas");
+    initialize_local_deployment(&deployment, FULL_NAME, EMAIL, PASSWORD, None).expect("initialize");
+    let authority = Arc::new(PasswordAuthority::open(&deployment).expect("authority"));
+    let config = AuthConfig::new(
+        CookieMode::LoopbackHttp,
+        vec!["http://127.0.0.1:9003".to_owned()],
+        Vec::new(),
+        4096,
+        "memory-atlas",
+    )
+    .expect("auth config");
+    let state = Arc::new(StandaloneState::new(deployment, authority, config).expect("standalone"));
+    let app = router(&state);
+
+    async fn get(app: &axum::Router, uri: &str) -> (u16, String) {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(uri)
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("router responds");
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    assert!(state.is_serving());
+    assert_eq!(get(&app, "/health").await.0, 200);
+    assert_eq!(get(&app, "/ready").await.0, 200);
+
+    assert!(state.shutdown().await, "repository runtime stops cleanly");
+    assert!(!state.is_serving());
+    let (status, body) = get(&app, "/ready").await;
+    assert_eq!(status, 503);
+    assert_eq!(body, r#"{"status":"not_ready","service":"memory-atlas"}"#);
+    assert_eq!(get(&app, "/health").await.0, 200, "liveness stays honest");
 }

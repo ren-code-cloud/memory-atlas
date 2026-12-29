@@ -163,6 +163,7 @@ pub(super) fn prepare(
     .map_err(|_| RepositoryError::ConnectionUnavailable)?;
     lock.revalidate_physical_association(grant, deployment)?;
     super::schema_v2::initialize_operational_v2(&mut connection, &record)?;
+    super::search::install_on_provisioning(&mut connection)?;
     connection
         .close()
         .map_err(|_| RepositoryError::ConnectionUnavailable)?;

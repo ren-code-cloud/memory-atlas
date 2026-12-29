@@ -4,6 +4,14 @@ version = "0.1.0"
 publish = false
 edition.workspace = true
 
+# The LanceDB adapter is optional. It is a very heavy dependency tree (measured
+# 6.3 GB of build artifacts, and a full workspace test build exhausted this
+# 8 GB WSL instance), so the default runtime stays lean and the adapter is
+# enabled explicitly with --features vector-index.
+[features]
+default = []
+vector-index = ["dep:lancedb", "dep:futures"]
+
 # Loopback configuration foundation plus the Axum transport boundary for the
 # three contract-defined external-proposal operations. Business rules stay in
 # ma-application; the transport parses, authorizes, and maps errors only.
@@ -13,19 +21,25 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
 sqlx = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-std"] }
 url = { workspace = true }
 reqwest = { workspace = true }
 ma-application = { path = "../ma-application" }
+ma-accounts = { path = "../ma-accounts" }
 ma-identity = { path = "../ma-identity" }
 sha2 = { workspace = true }
 ma-persistence = { path = "../ma-persistence" }
+ma-storage = { path = "../ma-storage" }
+rusqlite = { workspace = true, features = ["backup"] }
+lancedb = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 rusqlite.workspace = true
 tokio = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 sha2 = { workspace = true }
+ma-identity = { path = "../ma-identity", features = ["test-support"] }
 ma-persistence = { path = "../ma-persistence" }
 
 [lints]

@@ -14,19 +14,11 @@ export function AccountView() {
 
   return (
     <div className={styles.view}>
-      <header className={styles.viewHeader}>
-        <p className={styles.eyebrow}>Account</p>
-        <h2 className={styles.heading}>Your account</h2>
-        <p className={styles.lede}>
-          Read-only details for the session signed in on this browser.
-        </p>
-      </header>
-
       <section className={styles.panel} aria-labelledby="account-identity">
         <div className={styles.panelHeader}>
-          <h3 id="account-identity" className={styles.panelTitle}>
+          <h2 id="account-identity" className={styles.panelTitle}>
             Identity
-          </h3>
+          </h2>
           <span className={styles.statusPill}>Active</span>
         </div>
         <dl className={styles.details}>

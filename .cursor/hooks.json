@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeMCPExecution": [
+      {
+        "command": "node .cursor/hooks/memory-atlas-guard.mjs",
+        "matcher": "memory_context|memory_search|memory_propose",
+        "timeout": 5,
+        "failClosed": false
+      }
+    ]
+  }
+}

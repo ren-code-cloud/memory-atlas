@@ -4,6 +4,9 @@ version = "0.1.0"
 publish = false
 edition.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 ma-domain = { path = "../ma-domain" }
 ma-accounts = { path = "../ma-accounts" }
@@ -14,6 +17,7 @@ getrandom.workspace = true
 
 rusqlite.workspace = true
 fs2.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

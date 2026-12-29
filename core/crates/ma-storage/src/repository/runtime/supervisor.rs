@@ -55,6 +55,15 @@ pub(super) enum RuntimeEvent {
         /// One checked global admission slot, held until the caller settles.
         reservation: AdmissionReservation,
     },
+    /// MVP-03B: dispatch to an already-open entry by repository id. Used by
+    /// the server-owned indexing principal, which holds no session and
+    /// therefore cannot resolve a fresh binding.
+    EnsureOpenExisting {
+        repository_id: String,
+        response: oneshot::Sender<Result<RepositoryOpenReceipt, RepositoryRuntimeError>>,
+        deadline: Instant,
+        reservation: AdmissionReservation,
+    },
     Snapshot {
         response: oneshot::Sender<RepositoryRuntimeSnapshot>,
     },
@@ -73,9 +82,15 @@ pub(super) enum RuntimeEvent {
 /// One caller reservation.
 struct Waiter {
     response: oneshot::Sender<Result<RepositoryOpenReceipt, RepositoryRuntimeError>>,
+    /// Admission deadline, extended to the execution deadline for the one
+    /// inspection waiter once its worker execution starts
+    /// (MA-RUNTIME-R1). Other waiters sharing the entry keep their own
+    /// admission deadlines.
     deadline: Instant,
     /// Admission sequence for ready-revalidation batching; zero while opening.
     sequence: u64,
+    /// True when this waiter's inspection drives the in-flight command.
+    execution: bool,
     /// Global admission slot, released exactly once when this waiter drops.
     _reservation: AdmissionReservation,
 }
@@ -272,6 +287,15 @@ impl Supervisor {
                     self.prune_departed();
                     self.ensure_open(binding, response, deadline, reservation)
                 }
+                Some(RuntimeEvent::EnsureOpenExisting {
+                    repository_id,
+                    response,
+                    deadline,
+                    reservation,
+                }) => {
+                    self.prune_departed();
+                    self.ensure_open_existing(repository_id, response, deadline, reservation)
+                }
                 Some(RuntimeEvent::Snapshot { response }) => {
                     self.prune_departed();
                     let _ = response.send(self.snapshot(&lifecycle));
@@ -407,6 +431,7 @@ impl Supervisor {
             response,
             deadline,
             sequence: 0,
+            execution: false,
             _reservation: reservation,
         };
 
@@ -449,6 +474,7 @@ impl Supervisor {
                     waiter.sequence = entry.next_sequence;
                     entry.next_sequence = entry.next_sequence.saturating_add(1);
                     inspection = waiter._reservation.inspection.take();
+                    waiter.execution = inspection.is_some();
                     pending.push(waiter);
                     entry.admitted += 1;
                     self.admitted_total += 1;
@@ -506,6 +532,78 @@ impl Supervisor {
         }
         if revalidate {
             self.queue_command(&key, WorkerCommand::Revalidate(inspection));
+        }
+    }
+
+    /// MVP-03B: admits one inspection waiter to an already-Ready entry by
+    /// repository id, without a binding value. The worker revalidates the
+    /// physical association before the job runs, exactly as for a
+    /// binding-backed revalidation. A missing or still-opening entry is
+    /// unavailable; an inspection is never merged into an unrelated batch.
+    fn ensure_open_existing(
+        &mut self,
+        repository_id: String,
+        response: oneshot::Sender<Result<RepositoryOpenReceipt, RepositoryRuntimeError>>,
+        deadline: Instant,
+        reservation: AdmissionReservation,
+    ) {
+        if deadline <= Instant::now() {
+            let _ = response.send(Err(RepositoryRuntimeError::AdmissionTimeout));
+            return;
+        }
+        let mut waiter = Waiter {
+            response,
+            deadline,
+            sequence: 0,
+            execution: false,
+            _reservation: reservation,
+        };
+        let Some(entry) = self.entries.get_mut(&repository_id) else {
+            let _ = waiter
+                .response
+                .send(Err(RepositoryRuntimeError::RepositoryUnavailable));
+            return;
+        };
+        if entry.admitted >= self.config.max_operations_per_repository {
+            let _ = waiter
+                .response
+                .send(Err(RepositoryRuntimeError::CapacityExceeded));
+            return;
+        }
+        if waiter._reservation.inspection.is_some()
+            && (matches!(entry.phase, Phase::Opening { .. })
+                || entry.revalidation_in_flight.is_some())
+        {
+            let _ = waiter
+                .response
+                .send(Err(RepositoryRuntimeError::RepositoryBusy));
+            return;
+        }
+        let mut inspection = None;
+        let mut revalidate = false;
+        match &mut entry.phase {
+            Phase::Ready { pending } => {
+                entry.idle_since = None;
+                waiter.sequence = entry.next_sequence;
+                entry.next_sequence = entry.next_sequence.saturating_add(1);
+                inspection = waiter._reservation.inspection.take();
+                waiter.execution = inspection.is_some();
+                pending.push(waiter);
+                entry.admitted += 1;
+                self.admitted_total += 1;
+                if entry.revalidation_in_flight.is_none() {
+                    entry.revalidation_in_flight = Some(entry.next_sequence.saturating_sub(1));
+                    revalidate = true;
+                }
+            }
+            Phase::Opening { .. } | Phase::Draining => {
+                let _ = waiter
+                    .response
+                    .send(Err(RepositoryRuntimeError::RepositoryBusy));
+            }
+        }
+        if revalidate {
+            self.queue_command(&repository_id, WorkerCommand::Revalidate(inspection));
         }
     }
 
@@ -596,9 +694,11 @@ impl Supervisor {
                 self.physical_openings += 1;
                 self.active_workers += 1;
                 let inspection = match &mut entry.phase {
-                    Phase::Opening { waiters } => waiters
-                        .first_mut()
-                        .and_then(|w| w._reservation.inspection.take()),
+                    Phase::Opening { waiters } => waiters.first_mut().and_then(|w| {
+                        let taken = w._reservation.inspection.take();
+                        w.execution = taken.is_some();
+                        taken
+                    }),
                     _ => None,
                 };
                 match commands.try_send(WorkerCommand::Open {
@@ -698,6 +798,26 @@ impl Supervisor {
                         );
                         entry.admitted = entry.admitted.saturating_sub(settled);
                         self.admitted_total = self.admitted_total.saturating_sub(settled);
+                    }
+                }
+            }
+            WorkerEvent::ExecutionStarted {
+                key,
+                generation,
+                execution_deadline,
+            } => {
+                if let Some(entry) = self.entries.get_mut(&key) {
+                    if entry.generation == generation {
+                        let waiters = match &mut entry.phase {
+                            Phase::Opening { waiters } => waiters.as_mut_slice(),
+                            Phase::Ready { pending } => pending.as_mut_slice(),
+                            Phase::Draining => &mut [],
+                        };
+                        for waiter in waiters.iter_mut().filter(|w| w.execution) {
+                            if waiter.deadline < execution_deadline {
+                                waiter.deadline = execution_deadline;
+                            }
+                        }
                     }
                 }
             }
@@ -1008,6 +1128,8 @@ impl Supervisor {
                 .config
                 .max_concurrent_openings
                 .saturating_sub(self.physical_openings),
+            // Service counters are overlaid by PersonalRepositoryService.
+            diagnostics: Default::default(),
         }
     }
 
@@ -1048,6 +1170,9 @@ impl Supervisor {
             match events.recv_timeout(Duration::from_millis(50)) {
                 Ok(RuntimeEvent::Worker(event)) => self.handle_worker(event),
                 Ok(RuntimeEvent::EnsureOpen { response, .. }) => {
+                    let _ = response.send(Err(RepositoryRuntimeError::RuntimeClosed));
+                }
+                Ok(RuntimeEvent::EnsureOpenExisting { response, .. }) => {
                     let _ = response.send(Err(RepositoryRuntimeError::RuntimeClosed));
                 }
                 Ok(RuntimeEvent::Snapshot { response }) => {

@@ -167,6 +167,12 @@ pub(crate) const SESSION_REFRESH_EVENT: &str = "auth.session.refresh";
 pub(crate) const LOGOUT_EVENT: &str = "auth.logout";
 /// Audit event type for an explicit or capacity-driven session revocation.
 pub(crate) const SESSION_REVOKED_EVENT: &str = "auth.session.revoked";
+/// Audit event type for an agent integration credential issuance (MA-MVP-C).
+pub(crate) const INTEGRATION_ISSUED_EVENT: &str = "integration.issued";
+/// Audit event type for an agent integration credential revocation.
+pub(crate) const INTEGRATION_REVOKED_EVENT: &str = "integration.revoked";
+/// Audit event type for an agent integration credential rotation.
+pub(crate) const INTEGRATION_ROTATED_EVENT: &str = "integration.rotated";
 
 /// Closed reason vocabulary for recorded authentication failures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +217,9 @@ fn authentication_event_shape(event_type: &str) -> Option<(&'static str, bool)> 
         SESSION_REFRESH_EVENT => Some(("session", true)),
         LOGOUT_EVENT => Some(("session", true)),
         SESSION_REVOKED_EVENT => Some(("session", true)),
+        INTEGRATION_ISSUED_EVENT | INTEGRATION_REVOKED_EVENT | INTEGRATION_ROTATED_EVENT => {
+            Some(("integration", false))
+        }
         _ => None,
     }
 }

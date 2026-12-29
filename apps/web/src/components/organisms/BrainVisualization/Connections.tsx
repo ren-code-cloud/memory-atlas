@@ -87,17 +87,27 @@ export function Connections({
       const inSearchFocus =
         focusIds !== null && (focusIds.has(source.id) || focusIds.has(target.id));
 
+      const isInferred = edge.origin === 'inferred';
+
       if (inSelectionEmphasis) {
-        // The accent overlay owns this edge; the base keeps a warm tint so
-        // the transition reads as one line brightening, not two swapping.
+        // Confirmed edges brighten with the accent overlay; inferred edges
+        // stay visibly softer so confirmed canonical links remain distinct.
         color.copy(palette.accentConnected);
-        accentIndices.push(i * 2, i * 2 + 1);
+        if (isInferred) {
+          color.lerp(palette.lineIdle, 0.45);
+        } else {
+          accentIndices.push(i * 2, i * 2 + 1);
+        }
       } else if (emphasisIds !== null) {
         color.copy(palette.lineDimmed);
       } else if (inHover) {
         color.copy(palette.accentConnected);
+        if (isInferred) color.lerp(palette.lineIdle, 0.45);
       } else if (inSearchFocus) {
         color.copy(palette.accentConnected);
+        if (isInferred) color.lerp(palette.lineIdle, 0.45);
+      } else if (isInferred) {
+        color.copy(palette.lineIdle).lerp(palette.lineDimmed, 0.42);
       } else {
         color.copy(palette.lineIdle);
       }
