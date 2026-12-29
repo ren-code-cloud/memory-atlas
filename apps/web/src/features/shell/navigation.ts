@@ -2,6 +2,7 @@ import type { ComponentType, SVGProps } from 'react';
 import {
   AccountIcon,
   ArchiveIcon,
+  InboxIcon,
   MemoriesIcon,
   OverviewIcon,
   ProjectsIcon,
@@ -10,7 +11,15 @@ import {
 } from '@/components/icons/icons';
 
 /** The functional destinations. The URL hash is their source of truth. */
-export type AppSection = 'overview' | 'account' | 'sessions';
+export type AppSection =
+  | 'overview'
+  | 'memories'
+  | 'proposals'
+  | 'search'
+  | 'projects'
+  | 'archive'
+  | 'account'
+  | 'sessions';
 
 export interface NavDestination {
   id: string;
@@ -28,30 +37,11 @@ export interface NavDestination {
  */
 export const PRIMARY_NAV: NavDestination[] = [
   { id: 'overview', label: 'Overview', icon: OverviewIcon, section: 'overview' },
-  {
-    id: 'memories',
-    label: 'Memories',
-    icon: MemoriesIcon,
-    unavailableReason: 'Memory browsing is not available in this build.',
-  },
-  {
-    id: 'search',
-    label: 'Search',
-    icon: SearchIcon,
-    unavailableReason: 'Search is not available in this build.',
-  },
-  {
-    id: 'projects',
-    label: 'Projects',
-    icon: ProjectsIcon,
-    unavailableReason: 'Projects are not available in this build.',
-  },
-  {
-    id: 'archive',
-    label: 'Archive',
-    icon: ArchiveIcon,
-    unavailableReason: 'The archive is not available in this build.',
-  },
+  { id: 'memories', label: 'Memories', icon: MemoriesIcon, section: 'memories' },
+  { id: 'proposals', label: 'Proposals', icon: InboxIcon, section: 'proposals' },
+  { id: 'search', label: 'Search', icon: SearchIcon, section: 'search' },
+  { id: 'projects', label: 'Projects', icon: ProjectsIcon, section: 'projects' },
+  { id: 'archive', label: 'Archive', icon: ArchiveIcon, section: 'archive' },
 ];
 
 /** Account navigation registry. Sign out is an action, not a destination. */
@@ -62,6 +52,11 @@ export const ACCOUNT_NAV: NavDestination[] = [
 
 export const SECTION_TITLES: Record<AppSection, string> = {
   overview: 'Overview',
+  memories: 'Memories',
+  proposals: 'Proposals',
+  search: 'Search',
+  projects: 'Projects',
+  archive: 'Archive',
   account: 'Account',
   sessions: 'Sessions',
 };

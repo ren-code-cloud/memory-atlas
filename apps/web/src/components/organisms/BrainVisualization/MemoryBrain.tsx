@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group } from 'three';
 import type { VisualizationModel } from './transform';
@@ -109,7 +109,6 @@ export function MemoryBrain({
   compact,
 }: MemoryBrainProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [revealed, setRevealed] = useState(false);
 
   const emphasisIds = useMemo(
     () => getSelectionEmphasisIds(model, selectedId),
@@ -131,14 +130,6 @@ export function MemoryBrain({
   }, [model, hoveredId]);
 
   const handleHover = useCallback((id: string | null) => setHoveredId(id), []);
-
-  // The reveal rig unmounts its per-frame work once settled.
-  useEffect(() => {
-    if (!revealed) {
-      const timer = window.setTimeout(() => setRevealed(true), VIZ_MOTION.revealDuration * 1000 + 100);
-      return () => window.clearTimeout(timer);
-    }
-  }, [revealed]);
 
   const brain = (
     <>
@@ -177,9 +168,10 @@ export function MemoryBrain({
     </>
   );
 
+  // Keep RevealRig mounted so settling does not unmount/recreate WebGL buffers.
   return (
     <ParallaxRig reducedMotion={reducedMotion}>
-      {revealed ? brain : <RevealRig reducedMotion={reducedMotion}>{brain}</RevealRig>}
+      <RevealRig reducedMotion={reducedMotion}>{brain}</RevealRig>
     </ParallaxRig>
   );
 }

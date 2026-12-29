@@ -505,7 +505,10 @@ async fn rust_approval_settlement_parity_isolated() {
         Some(json!({ "externalRef": external_ref, "proposalVersion": 1 })),
     )
     .await;
-    assert_eq!(status, 204, "presented marking before post-restart approval");
+    assert_eq!(
+        status, 204,
+        "presented marking before post-restart approval"
+    );
     let (status, approved) = drive(
         &router2,
         "POST",

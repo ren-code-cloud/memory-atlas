@@ -1,0 +1,116 @@
+.trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-muted);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-out-quart),
+    background-color var(--duration-fast) var(--ease-out-quart);
+}
+
+.trigger:hover,
+.trigger[aria-expanded='true'] {
+  color: var(--color-ink);
+  background: var(--color-hover);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  color: var(--color-ink);
+}
+
+.popover:focus {
+  outline: none;
+}
+
+.popover:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.popover {
+  position: fixed;
+  z-index: calc(var(--z-overlay-ui) + 5);
+  width: max-content;
+  min-width: min(220px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
+  padding: var(--space-3);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  color: var(--color-ink);
+  animation: pageInfoEnter var(--duration-fast) var(--ease-out-quart);
+}
+
+.popover[data-placement='top'] {
+  animation-name: pageInfoEnterTop;
+}
+
+.title {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-ink);
+  line-height: var(--leading-tight);
+}
+
+.description {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-ink-secondary);
+  line-height: var(--leading-normal);
+  overflow-wrap: break-word;
+}
+
+@keyframes pageInfoEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pageInfoEnterTop {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 559px) {
+  .trigger {
+    width: 28px;
+    height: 28px;
+  }
+
+  .trigger::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger {
+    transition: none;
+  }
+
+  .popover {
+    animation: none;
+  }
+}

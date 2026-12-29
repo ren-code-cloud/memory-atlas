@@ -45,6 +45,7 @@ fn config(
         max_concurrent_openings,
         max_operations_per_repository: max_operations,
         admission_timeout,
+        execution_timeout: Duration::from_secs(5),
         idle_timeout: Duration::from_secs(300),
         shutdown_timeout: Duration::from_secs(15),
         worker_gate: None,
@@ -263,6 +264,32 @@ async fn rto_02_invalid_capacity_and_timeout_configurations_are_rejected() {
     let snapshot = reduced.snapshot().await.expect("snapshot");
     assert_eq!(snapshot.available_repository_slots, 2);
     assert_eq!(snapshot.available_opening_slots, 1);
+}
+
+/// RT1-10 (config half): the execution budget follows the same
+/// validation as admission: zero and over-max values are rejected, small
+/// custom values are honored. Service-side small-value behavior is in
+/// access_tests (`rt1_small_custom_admission_deadline_is_honored`).
+#[tokio::test]
+async fn rt1_timeout_config_validation_rejects_zero_and_over_max_execution() {
+    let fixture = BindingFixture::create("rt1-timeout-config");
+    let deployment = fixture.deployment();
+    for bad in [Duration::ZERO, Duration::from_secs(3601), Duration::MAX] {
+        let mut settings = config(8, 2, 8, five_seconds());
+        settings.execution_timeout = bad;
+        assert!(
+            matches!(
+                RepositoryRuntime::new(deployment.clone(), settings),
+                Err(RepositoryRuntimeError::InvalidConfiguration)
+            ),
+            "execution timeout {bad:?} must be rejected"
+        );
+    }
+    let mut settings = config(8, 2, 8, five_seconds());
+    settings.execution_timeout = Duration::from_millis(100);
+    let runtime = runtime_with(deployment, settings);
+    let snapshot = runtime.snapshot().await.expect("snapshot");
+    assert_eq!(snapshot.available_repository_slots, 8);
 }
 
 #[tokio::test]

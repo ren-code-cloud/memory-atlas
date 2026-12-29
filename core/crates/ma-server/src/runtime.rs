@@ -34,7 +34,7 @@ use ma_persistence::{
 };
 use url::Url;
 
-use crate::ai_client::{ai_worker_config_from_env, AiWorkerConfig};
+use crate::ai_client::{ai_worker_config_from_lookup, AiWorkerConfig};
 use crate::ai_fallback::ai_fallback_router;
 use crate::catalog::catalog_router;
 use crate::context::context_router;
@@ -111,30 +111,44 @@ impl RuntimeConfig {
         database_url_override: Option<&str>,
         bind_override: Option<&str>,
     ) -> Result<Self, RuntimeError> {
+        Self::from_lookup(database_url_override, bind_override, |key| {
+            std::env::var(key)
+        })
+    }
+
+    /// Validates and assembles configuration using a caller-supplied variable
+    /// lookup function.
+    pub fn from_lookup(
+        database_url_override: Option<&str>,
+        bind_override: Option<&str>,
+        get: impl Fn(&str) -> Result<String, std::env::VarError>,
+    ) -> Result<Self, RuntimeError> {
         let bind = bind_override.map(str::to_owned).or_else(|| {
-            std::env::var("MEMORY_ATLAS_SERVER_BIND")
+            get("MEMORY_ATLAS_SERVER_BIND")
                 .ok()
                 .filter(|raw| !raw.trim().is_empty())
         });
         let server = ServerConfig::parse(bind.as_deref())?;
         let raw = database_url_override
             .map(str::to_owned)
-            .or_else(|| std::env::var("DATABASE_URL").ok())
+            .or_else(|| get("DATABASE_URL").ok())
             .map(|raw| raw.trim().to_owned())
             .filter(|raw| !raw.is_empty())
             .ok_or(RuntimeError::MissingDatabaseUrl)?;
         validate_database_url(&raw)?;
-        let api_token = std::env::var("API_TOKEN")
+        let api_token = get("API_TOKEN")
             .ok()
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty());
         let pool_max_connections = pool_env_u32(
+            &get,
             "MEMORY_ATLAS_POOL_MAX_CONNECTIONS",
             DEFAULT_POOL_MAX_CONNECTIONS,
             1,
             64,
         )?;
         let pool_acquire_timeout = Duration::from_millis(u64::from(pool_env_u32(
+            &get,
             "MEMORY_ATLAS_POOL_ACQUIRE_TIMEOUT_MS",
             DEFAULT_POOL_ACQUIRE_TIMEOUT_MS,
             1,
@@ -146,12 +160,12 @@ impl RuntimeConfig {
             api_token,
             pool_max_connections,
             pool_acquire_timeout,
-            proposal_ttl_ms: proposal_ttl_ms_from_env()?,
+            proposal_ttl_ms: proposal_ttl_ms_from_lookup(&get)?,
             search_min_similarity: ma_application::retrieval::min_similarity_from_env(
-                std::env::var("SEARCH_MIN_SIMILARITY").ok().as_deref(),
+                get("SEARCH_MIN_SIMILARITY").ok().as_deref(),
             ),
-            embedding_provider: embedding_provider_from_env()?,
-            ai_worker: ai_worker_config_from_env()
+            embedding_provider: embedding_provider_from_lookup(&get)?,
+            ai_worker: ai_worker_config_from_lookup(|key| get(key).ok())
                 .map_err(|_| RuntimeError::InvalidAiWorkerConfig)?,
         })
     }
@@ -186,8 +200,16 @@ fn validate_database_url(raw: &str) -> Result<(), RuntimeError> {
     Ok(())
 }
 
-fn pool_env_u32(name: &str, default: u32, min: u32, max: u32) -> Result<u32, RuntimeError> {
-    let raw = match std::env::var(name) {
+type EnvLookup<'a> = &'a dyn Fn(&str) -> Result<String, std::env::VarError>;
+
+fn pool_env_u32(
+    get: EnvLookup<'_>,
+    name: &str,
+    default: u32,
+    min: u32,
+    max: u32,
+) -> Result<u32, RuntimeError> {
+    let raw = match get(name) {
         Ok(raw) => raw,
         Err(_) => return Ok(default),
     };
@@ -201,8 +223,10 @@ fn pool_env_u32(name: &str, default: u32, min: u32, max: u32) -> Result<u32, Run
         .ok_or(RuntimeError::InvalidPoolSetting(name.to_owned()))
 }
 
-fn embedding_provider_from_env() -> Result<EmbeddingProviderConfig, RuntimeError> {
-    let selected = match std::env::var("EMBEDDING_PROVIDER") {
+fn embedding_provider_from_lookup(
+    get: EnvLookup<'_>,
+) -> Result<EmbeddingProviderConfig, RuntimeError> {
+    let selected = match get("EMBEDDING_PROVIDER") {
         Ok(raw) => raw.trim().to_owned(),
         Err(_) => return Err(RuntimeError::MissingEmbeddingProvider),
     };
@@ -212,29 +236,31 @@ fn embedding_provider_from_env() -> Result<EmbeddingProviderConfig, RuntimeError
     match selected.as_str() {
         "mock" => Ok(EmbeddingProviderConfig::Mock),
         "openai-compatible" => Ok(EmbeddingProviderConfig::OpenAiCompatible(
-            open_ai_compatible_config_from_env()?,
+            open_ai_compatible_config_from_lookup(get)?,
         )),
         other => Err(RuntimeError::UnknownEmbeddingProvider(other.to_owned())),
     }
 }
 
-fn open_ai_compatible_config_from_env() -> Result<OpenAiCompatibleEmbeddingConfig, RuntimeError> {
-    let base_url = env_string("OPENAI_BASE_URL", "https://api.openai.com/v1")
+fn open_ai_compatible_config_from_lookup(
+    get: EnvLookup<'_>,
+) -> Result<OpenAiCompatibleEmbeddingConfig, RuntimeError> {
+    let base_url = env_string(get, "OPENAI_BASE_URL", "https://api.openai.com/v1")
         .map_err(|_| RuntimeError::InvalidEmbeddingBaseUrl)?;
     let base_url = validate_http_url(&base_url)?;
-    let model = env_string("OPENAI_EMBEDDING_MODEL", "nomic-embed-text")
+    let model = env_string(get, "OPENAI_EMBEDDING_MODEL", "nomic-embed-text")
         .map_err(|_| RuntimeError::InvalidEmbeddingModel)?;
-    let api_key = std::env::var("OPENAI_API_KEY")
+    let api_key = get("OPENAI_API_KEY")
         .ok()
         .map(|raw| raw.trim().to_owned())
         .filter(|raw| !raw.is_empty())
         .map(SecretApiKey::new);
-    let dimensions = positive_integer_env("EMBEDDING_DIM", 768)
+    let dimensions = positive_integer_env(get, "EMBEDDING_DIM", 768)
         .map_err(|_| RuntimeError::InvalidEmbeddingDimension)?;
     if dimensions != 768 {
         return Err(RuntimeError::InvalidEmbeddingDimension);
     }
-    let timeout_ms = positive_integer_env("LLM_TIMEOUT_MS", 60_000)
+    let timeout_ms = positive_integer_env(get, "LLM_TIMEOUT_MS", 60_000)
         .map_err(|_| RuntimeError::InvalidEmbeddingTimeout)?;
     Ok(OpenAiCompatibleEmbeddingConfig {
         base_url,
@@ -245,8 +271,8 @@ fn open_ai_compatible_config_from_env() -> Result<OpenAiCompatibleEmbeddingConfi
     })
 }
 
-fn env_string(name: &str, default: &str) -> Result<String, ()> {
-    match std::env::var(name) {
+fn env_string(get: EnvLookup<'_>, name: &str, default: &str) -> Result<String, ()> {
+    match get(name) {
         Ok(raw) => {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -272,8 +298,8 @@ fn validate_http_url(raw: &str) -> Result<String, RuntimeError> {
     Ok(raw.trim_end_matches('/').to_owned())
 }
 
-fn positive_integer_env(name: &str, default: u64) -> Result<u64, ()> {
-    let raw = match std::env::var(name) {
+fn positive_integer_env(get: EnvLookup<'_>, name: &str, default: u64) -> Result<u64, ()> {
+    let raw = match get(name) {
         Ok(raw) => raw,
         Err(std::env::VarError::NotPresent) => return Ok(default),
         Err(_) => return Err(()),
@@ -291,8 +317,8 @@ fn positive_integer_env(name: &str, default: u64) -> Result<u64, ()> {
 /// Pending-proposal TTL shared with the Node incumbent (PROPOSAL_TTL_MS,
 /// default 7 days). Absent/blank means default; anything else must be a
 /// positive integer of milliseconds, else boot fails fast like Node.
-fn proposal_ttl_ms_from_env() -> Result<i64, RuntimeError> {
-    let raw = match std::env::var("PROPOSAL_TTL_MS") {
+fn proposal_ttl_ms_from_lookup(get: EnvLookup<'_>) -> Result<i64, RuntimeError> {
+    let raw = match get("PROPOSAL_TTL_MS") {
         Ok(raw) => raw,
         Err(std::env::VarError::NotPresent) => return Ok(DEFAULT_PROPOSAL_TTL_MS),
         Err(_) => return Err(RuntimeError::InvalidProposalTtl),
@@ -638,55 +664,29 @@ pub fn test_router() -> axum::Router {
 mod tests {
     use super::*;
     use axum::body::Body;
-    use std::sync::Mutex;
     use tower::ServiceExt;
 
-    /// Serializes environment mutations across tests in one process.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    fn with_env(
-        vars: &[(&str, Option<&str>)],
-        run: impl FnOnce() -> Result<RuntimeConfig, RuntimeError>,
-    ) -> Result<RuntimeConfig, RuntimeError> {
-        let _guard = ENV_LOCK.lock().expect("env lock");
-        let saved: Vec<(String, Option<String>)> = vars
-            .iter()
-            .map(|(key, _)| {
-                let owned = key.to_string();
-                (owned.clone(), std::env::var(&owned).ok())
-            })
-            .collect();
-        for (key, value) in vars {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
+    fn from_vars(vars: &[(&str, Option<&str>)]) -> Result<RuntimeConfig, RuntimeError> {
+        RuntimeConfig::from_lookup(None, None, |key| {
+            match vars.iter().rev().find(|(name, _)| *name == key) {
+                Some((_, Some(value))) => Ok((*value).to_owned()),
+                _ => Err(std::env::VarError::NotPresent),
             }
-        }
-        let outcome = run();
-        for ((key, _), (_, restore)) in vars.iter().zip(saved) {
-            match restore {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
-        outcome
+        })
     }
 
     const DEAD_URL: &str = "postgres://probe-offline:probe-offline@127.0.0.1:1/probe_dead_pool";
 
     #[test]
     fn parses_database_url_and_pool_bounds() {
-        let config = with_env(
-            &[
-                ("DATABASE_URL", Some(DEAD_URL)),
-                ("API_TOKEN", Some("  token-value  ")),
-                ("MEMORY_ATLAS_POOL_MAX_CONNECTIONS", Some("3")),
-                ("MEMORY_ATLAS_POOL_ACQUIRE_TIMEOUT_MS", Some("2500")),
-                ("MEMORY_ATLAS_SERVER_BIND", None),
-                ("EMBEDDING_PROVIDER", Some("mock")),
-            ],
-            RuntimeConfig::from_env,
-        )
+        let config = from_vars(&[
+            ("DATABASE_URL", Some(DEAD_URL)),
+            ("API_TOKEN", Some("  token-value  ")),
+            ("MEMORY_ATLAS_POOL_MAX_CONNECTIONS", Some("3")),
+            ("MEMORY_ATLAS_POOL_ACQUIRE_TIMEOUT_MS", Some("2500")),
+            ("MEMORY_ATLAS_SERVER_BIND", None),
+            ("EMBEDDING_PROVIDER", Some("mock")),
+        ])
         .expect("config parses");
         assert_eq!(config.database_url, DEAD_URL);
         assert_eq!(config.api_token.as_deref(), Some("token-value"));
@@ -697,16 +697,13 @@ mod tests {
 
     #[test]
     fn applies_ts_pool_defaults() {
-        let config = with_env(
-            &[
-                ("DATABASE_URL", Some(DEAD_URL)),
-                ("API_TOKEN", None),
-                ("MEMORY_ATLAS_POOL_MAX_CONNECTIONS", None),
-                ("MEMORY_ATLAS_POOL_ACQUIRE_TIMEOUT_MS", None),
-                ("EMBEDDING_PROVIDER", Some("mock")),
-            ],
-            RuntimeConfig::from_env,
-        )
+        let config = from_vars(&[
+            ("DATABASE_URL", Some(DEAD_URL)),
+            ("API_TOKEN", None),
+            ("MEMORY_ATLAS_POOL_MAX_CONNECTIONS", None),
+            ("MEMORY_ATLAS_POOL_ACQUIRE_TIMEOUT_MS", None),
+            ("EMBEDDING_PROVIDER", Some("mock")),
+        ])
         .expect("config parses");
         assert_eq!(config.pool_max_connections, 5);
         assert_eq!(config.pool_acquire_timeout, Duration::from_millis(5_000));
@@ -715,20 +712,14 @@ mod tests {
 
     #[test]
     fn rejects_missing_and_invalid_database_urls() {
-        let missing = with_env(
-            &[("DATABASE_URL", None), ("EMBEDDING_PROVIDER", Some("mock"))],
-            RuntimeConfig::from_env,
-        )
-        .expect_err("missing url must fail");
+        let missing = from_vars(&[("DATABASE_URL", None), ("EMBEDDING_PROVIDER", Some("mock"))])
+            .expect_err("missing url must fail");
         assert_eq!(missing, RuntimeError::MissingDatabaseUrl);
         for raw in ["mysql://x/y", "postgres:", "not-a-url"] {
-            let error = with_env(
-                &[
-                    ("DATABASE_URL", Some(raw)),
-                    ("EMBEDDING_PROVIDER", Some("mock")),
-                ],
-                RuntimeConfig::from_env,
-            )
+            let error = from_vars(&[
+                ("DATABASE_URL", Some(raw)),
+                ("EMBEDDING_PROVIDER", Some("mock")),
+            ])
             .expect_err("invalid url must fail");
             assert_eq!(error, RuntimeError::InvalidDatabaseUrl);
         }
@@ -737,14 +728,11 @@ mod tests {
     #[test]
     fn rejects_out_of_range_pool_settings() {
         for raw in ["0", "65", "abc"] {
-            let error = with_env(
-                &[
-                    ("DATABASE_URL", Some(DEAD_URL)),
-                    ("MEMORY_ATLAS_POOL_MAX_CONNECTIONS", Some(raw)),
-                    ("EMBEDDING_PROVIDER", Some("mock")),
-                ],
-                RuntimeConfig::from_env,
-            )
+            let error = from_vars(&[
+                ("DATABASE_URL", Some(DEAD_URL)),
+                ("MEMORY_ATLAS_POOL_MAX_CONNECTIONS", Some(raw)),
+                ("EMBEDDING_PROVIDER", Some("mock")),
+            ])
             .expect_err("out-of-range pool setting must fail");
             assert_eq!(
                 error,
@@ -766,31 +754,25 @@ mod tests {
             ("LLM_TIMEOUT_MS", None),
         ];
         vars.extend_from_slice(overrides);
-        with_env(&vars, RuntimeConfig::from_env)
+        from_vars(&vars)
     }
 
     #[test]
     fn requires_explicit_embedding_provider() {
-        let error = with_env(
-            &[
-                ("DATABASE_URL", Some(DEAD_URL)),
-                ("EMBEDDING_PROVIDER", None),
-            ],
-            RuntimeConfig::from_env,
-        )
+        let error = from_vars(&[
+            ("DATABASE_URL", Some(DEAD_URL)),
+            ("EMBEDDING_PROVIDER", None),
+        ])
         .expect_err("missing provider must fail");
         assert_eq!(error, RuntimeError::MissingEmbeddingProvider);
     }
 
     #[test]
     fn rejects_unknown_embedding_provider() {
-        let error = with_env(
-            &[
-                ("DATABASE_URL", Some(DEAD_URL)),
-                ("EMBEDDING_PROVIDER", Some("bogus")),
-            ],
-            RuntimeConfig::from_env,
-        )
+        let error = from_vars(&[
+            ("DATABASE_URL", Some(DEAD_URL)),
+            ("EMBEDDING_PROVIDER", Some("bogus")),
+        ])
         .expect_err("unknown provider must fail");
         assert_eq!(
             error,
@@ -801,14 +783,11 @@ mod tests {
     #[test]
     fn proposal_ttl_defaults_absent_or_blank() {
         for ttl in [None, Some(""), Some("   ")] {
-            let config = with_env(
-                &[
-                    ("DATABASE_URL", Some(DEAD_URL)),
-                    ("EMBEDDING_PROVIDER", Some("mock")),
-                    ("PROPOSAL_TTL_MS", ttl),
-                ],
-                RuntimeConfig::from_env,
-            )
+            let config = from_vars(&[
+                ("DATABASE_URL", Some(DEAD_URL)),
+                ("EMBEDDING_PROVIDER", Some("mock")),
+                ("PROPOSAL_TTL_MS", ttl),
+            ])
             .expect("ttl default parses");
             assert_eq!(config.proposal_ttl_ms, DEFAULT_PROPOSAL_TTL_MS);
         }
@@ -816,14 +795,11 @@ mod tests {
 
     #[test]
     fn proposal_ttl_accepts_positive_integers() {
-        let config = with_env(
-            &[
-                ("DATABASE_URL", Some(DEAD_URL)),
-                ("EMBEDDING_PROVIDER", Some("mock")),
-                ("PROPOSAL_TTL_MS", Some("60000")),
-            ],
-            RuntimeConfig::from_env,
-        )
+        let config = from_vars(&[
+            ("DATABASE_URL", Some(DEAD_URL)),
+            ("EMBEDDING_PROVIDER", Some("mock")),
+            ("PROPOSAL_TTL_MS", Some("60000")),
+        ])
         .expect("valid ttl parses");
         assert_eq!(config.proposal_ttl_ms, 60_000);
     }
@@ -834,14 +810,11 @@ mod tests {
             if ttl.is_empty() {
                 continue;
             }
-            let error = with_env(
-                &[
-                    ("DATABASE_URL", Some(DEAD_URL)),
-                    ("EMBEDDING_PROVIDER", Some("mock")),
-                    ("PROPOSAL_TTL_MS", Some(ttl)),
-                ],
-                RuntimeConfig::from_env,
-            )
+            let error = from_vars(&[
+                ("DATABASE_URL", Some(DEAD_URL)),
+                ("EMBEDDING_PROVIDER", Some("mock")),
+                ("PROPOSAL_TTL_MS", Some(ttl)),
+            ])
             .expect_err("invalid ttl must fail");
             assert_eq!(error, RuntimeError::InvalidProposalTtl);
         }

@@ -19,7 +19,6 @@ import {
 import { TaskService } from '../src/application/services/taskService';
 import {
   createPostgresStore,
-  createMemoryDecisionRepository,
 } from '../src/infrastructure/database/repositories';
 import { PostgresTaskRepository } from '../src/infrastructure/database/repositories/taskRepository';
 import { PostgresTopicCandidateRepository } from '../src/infrastructure/database/repositories/topicCandidateRepository';

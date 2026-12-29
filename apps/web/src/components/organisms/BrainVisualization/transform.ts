@@ -25,6 +25,7 @@ export interface VisualizationEdge {
   id: string;
   sourceIndex: number;
   targetIndex: number;
+  origin: 'confirmed' | 'inferred';
 }
 
 export interface VisualizationModel {
@@ -69,7 +70,7 @@ export function buildVisualizationModel(graph: MemoryGraph): VisualizationModel 
     const sourceIndex = indexById.get(edge.source.memory.id);
     const targetIndex = indexById.get(edge.target.memory.id);
     if (sourceIndex === undefined || targetIndex === undefined) return [];
-    return [{ id: edge.id, sourceIndex, targetIndex }];
+    return [{ id: edge.id, sourceIndex, targetIndex, origin: edge.origin ?? 'confirmed' }];
   });
 
   const adjacency = new Map<string, Set<string>>(

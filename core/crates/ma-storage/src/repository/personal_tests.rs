@@ -93,13 +93,207 @@ impl Fixture {
         };
         d
     }
+    async fn create_in(&self, project: Option<&str>, body: &str) -> Box<Review> {
+        self.prepare(Change::Create {
+            project: project.map(str::to_owned),
+            draft: draft(body),
+        })
+        .await
+    }
     fn path(&self, r: &Review) -> PathBuf {
         let b = &r.doc.metadata.base;
         MarkdownRepository::new(&self.root)
             .path_for(&b.workspace_id, b.project_id.as_deref(), &b.memory_id)
             .unwrap()
     }
+    fn document_path(&self, d: &Document) -> PathBuf {
+        let b = &d.metadata.base;
+        MarkdownRepository::new(&self.root)
+            .path_for(&b.workspace_id, b.project_id.as_deref(), &b.memory_id)
+            .unwrap()
+    }
 }
+fn list(
+    project: Option<&str>,
+    scope: Option<Scope>,
+    after: Option<&str>,
+    limit: Option<usize>,
+) -> Request {
+    Request::List {
+        project: project.map(str::to_owned),
+        scope,
+        after: after.map(str::to_owned),
+        limit,
+    }
+}
+fn listed(response: Response) -> (Vec<Document>, Option<String>) {
+    let Response::Listed { documents, next } = response else {
+        panic!()
+    };
+    (documents, next)
+}
+fn memories(documents: &[Document]) -> Vec<String> {
+    documents
+        .iter()
+        .map(|d| d.metadata.base.memory_id.clone())
+        .collect()
+}
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+/// RT1-9a: duplicate publish delivery and resume-after-success converge
+/// to exactly one saved revision (MA-RUNTIME-R1).
+#[tokio::test]
+async fn rt1_duplicate_publish_and_resume_converge_to_one_revision() {
+    let f = Fixture::new("rt1-idempotent");
+    let r = f.create().await;
+    let op = f.decide(&r, Choice::Approve).await;
+    let saved = |response: Response| match response {
+        Response::Saved { memory, revision } => (memory, revision),
+        _ => panic!("expected Saved"),
+    };
+    let first = saved(
+        f.run(Request::Publish {
+            review: r.clone(),
+            operation: op.clone(),
+        })
+        .await
+        .unwrap(),
+    );
+    // Duplicate delivery of the same operation and review.
+    assert_eq!(
+        saved(
+            f.run(Request::Publish {
+                review: r,
+                operation: op.clone()
+            })
+            .await
+            .unwrap(),
+        ),
+        first
+    );
+    // Resume after the caller never saw the first success.
+    assert_eq!(
+        saved(f.run(Request::Resume { operation: op }).await.unwrap()),
+        first
+    );
+    assert_eq!(first.1, 1);
+    let (documents, _) = listed(f.run(list(None, None, None, Some(200))).await.unwrap());
+    assert_eq!(documents.len(), 1);
+}
+
+/// RT1-9b: a publish cancelled while its worker is gated never mutates;
+/// retrying the same operation afterwards saves exactly one revision.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rt1_cancelled_publish_never_mutates_and_retry_saves_once() {
+    use std::time::{Duration, Instant};
+    let mut bf = BindingFixture::create("rt1-cancelled-publish");
+    let (root, _) = opened_layout(&bf, &bf.binding());
+    let k = SessionSecret::from_presented(bf.session_secret()).unwrap();
+    let authority = Arc::new(bf.take_authority());
+    let deployment = bf.deployment().clone();
+    // Prepare and decide on a plain service, then drop it so its worker
+    // releases the repository before the gated service opens it anew.
+    let warm = PersonalRepositoryService::new(deployment.clone(), authority.clone()).unwrap();
+    let Response::Prepared(review) = warm
+        .memory(
+            &k,
+            Request::Prepare(Change::Create {
+                project: Some("proj".into()),
+                draft: draft(BODY),
+            }),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Prepared")
+    };
+    let mut candidate = review.candidate();
+    candidate.action = Choice::Approve;
+    let Outcome::Presented(prompt) = warm
+        .approval(&k, Command::Present(candidate))
+        .await
+        .unwrap()
+    else {
+        panic!("expected Presented")
+    };
+    let Outcome::Committed(receipt) = warm
+        .approval(
+            &k,
+            Command::Decide {
+                prompt,
+                request: new_uuid7(),
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected Committed")
+    };
+    let operation = receipt.operation;
+    let path = {
+        let b = &review.doc.metadata.base;
+        MarkdownRepository::new(&root)
+            .path_for(&b.workspace_id, b.project_id.as_deref(), &b.memory_id)
+            .unwrap()
+    };
+    drop(warm);
+    let gate = crate::test_support::WorkerGate::before_open();
+    let release = gate.release_guard();
+    let service = Arc::new(
+        PersonalRepositoryService::new(deployment, authority)
+            .unwrap()
+            .with_worker_gate(gate.clone()),
+    );
+    let task = tokio::spawn({
+        let service = service.clone();
+        let k = k.clone();
+        let review = review.clone();
+        let operation = operation.clone();
+        async move {
+            service
+                .memory(&k, Request::Publish { review, operation })
+                .await
+        }
+    });
+    tokio::task::block_in_place(|| gate.wait_entered(1));
+    task.abort();
+    assert!(matches!(task.await, Err(error) if error.is_cancelled()));
+    release.release();
+    // Bounded wait until the abandoned turn's permits all return.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while service.available_permits() != 64 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(service.available_permits(), 64);
+    assert!(!path.exists(), "cancelled publish must not mutate");
+    // Retry the same operation: exactly one revision is saved.
+    let retried = service
+        .memory(
+            &k,
+            Request::Publish {
+                review: review.clone(),
+                operation: operation.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let Response::Saved { memory, revision } = retried else {
+        panic!("expected Saved")
+    };
+    assert_eq!(revision, 1);
+    assert!(path.exists());
+    let (documents, _) = listed(
+        service
+            .memory(&k, list(None, None, None, Some(200)))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].metadata.base.memory_id, memory);
+}
+
 #[tokio::test]
 async fn mvp_round_trip_archive_restore() {
     let f = Fixture::new("mvp-cycle");
@@ -234,9 +428,11 @@ async fn mvp_rejection_substitution_and_owner() {
         Err(Missing)
     ));
     f.a.logout(f.k.expose_secret()).unwrap();
+    // A revoked session is authentication-required (401), not an
+    // authorization denial (403) (MA-RUNTIME-R1 taxonomy).
     assert!(matches!(
         f.run(Request::Read { memory: id }).await,
-        Err(Denied)
+        Err(Unauthorized)
     ));
 }
 #[tokio::test]
@@ -512,4 +708,141 @@ async fn mvp_evidence_requires_distinct_owner_choice() {
         .await;
     f.save(review).await;
     assert!(f.read(&id).await.metadata.evidence == Evidence::UserConfirmed);
+}
+
+#[tokio::test]
+async fn mvp_list_paginates_across_projects() {
+    let f = Fixture::new("mvp-list-page");
+    let a = f.save(f.create_in(Some("alpha"), "a").await).await;
+    let b = f.save(f.create_in(Some("beta"), "b").await).await;
+    let c = f.save(f.create_in(Some("alpha"), "c").await).await;
+    let all = sorted(vec![a, b, c]);
+    let (first, next) = listed(f.run(list(None, None, None, Some(2))).await.unwrap());
+    assert_eq!(memories(&first), all[..2].to_vec());
+    assert_eq!(next.as_ref(), Some(&all[1]));
+    let (second, next) = listed(
+        f.run(list(None, None, next.as_deref(), Some(2)))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(memories(&second), all[2..].to_vec());
+    assert!(next.is_none());
+}
+
+#[tokio::test]
+async fn mvp_list_on_fresh_repository_is_empty() {
+    // No personal save has happened, so the personal tables are absent. The
+    // repository exists, so the honest page is empty rather than missing.
+    let f = Fixture::new("mvp-list-fresh");
+    let (documents, next) = listed(f.run(list(None, None, None, None)).await.unwrap());
+    assert!(documents.is_empty());
+    assert!(next.is_none());
+}
+
+#[tokio::test]
+async fn mvp_list_filters_by_project() {
+    let f = Fixture::new("mvp-list-project");
+    let alpha = f.save(f.create_in(Some("alpha"), "a").await).await;
+    let beta = f.save(f.create_in(Some("beta"), "b").await).await;
+    let workspace = f.save(f.create_in(None, "w").await).await;
+    let (documents, next) = listed(f.run(list(Some("alpha"), None, None, None)).await.unwrap());
+    assert_eq!(memories(&documents), vec![alpha.clone()]);
+    assert!(next.is_none());
+    let (documents, _) = listed(f.run(list(Some("beta"), None, None, None)).await.unwrap());
+    assert_eq!(memories(&documents), vec![beta.clone()]);
+    let (documents, _) = listed(f.run(list(None, None, None, None)).await.unwrap());
+    assert_eq!(memories(&documents), sorted(vec![alpha, beta, workspace]));
+}
+
+#[tokio::test]
+async fn mvp_list_filters_by_scope() {
+    let f = Fixture::new("mvp-list-scope");
+    let project = f.save(f.create_in(Some("proj"), "p").await).await;
+    let workspace = f.save(f.create_in(None, "w").await).await;
+    let (documents, _) = listed(
+        f.run(list(None, Some(Scope::Project), None, None))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(memories(&documents), vec![project.clone()]);
+    let (documents, _) = listed(
+        f.run(list(None, Some(Scope::Workspace), None, None))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(memories(&documents), vec![workspace.clone()]);
+    let (documents, _) = listed(f.run(list(None, None, None, None)).await.unwrap());
+    assert_eq!(memories(&documents), sorted(vec![project, workspace]));
+}
+
+#[tokio::test]
+async fn mvp_list_excludes_archived_head() {
+    let f = Fixture::new("mvp-list-archive");
+    let keep = f.save(f.create().await).await;
+    let archived = f.save(f.create().await).await;
+    let head = f.read(&archived).await;
+    let review = f
+        .prepare(Change::Archive {
+            memory: archived.clone(),
+            expected: head.integrity().unwrap(),
+        })
+        .await;
+    f.save(review).await;
+    let (documents, next) = listed(f.run(list(None, None, None, None)).await.unwrap());
+    assert_eq!(memories(&documents), vec![keep]);
+    assert!(next.is_none());
+}
+
+#[tokio::test]
+async fn mvp_list_rejects_invalid_input_and_caps_limit() {
+    let f = Fixture::new("mvp-list-limits");
+    // A provisioned repository with no personal save yet is an empty page.
+    let (documents, next) = listed(f.run(list(None, None, None, None)).await.unwrap());
+    assert!(documents.is_empty());
+    assert!(next.is_none());
+    let one = f.save(f.create().await).await;
+    assert!(matches!(
+        f.run(list(None, None, None, Some(0))).await,
+        Err(Invalid)
+    ));
+    assert!(matches!(
+        f.run(list(Some(".."), None, None, None)).await,
+        Err(Invalid)
+    ));
+    assert!(matches!(
+        f.run(list(None, None, Some(".."), None)).await,
+        Err(Invalid)
+    ));
+    // An oversized limit is capped before the page query: usize::MAX would
+    // overflow limit + 1 if the cap were not applied first.
+    let (documents, next) = listed(
+        f.run(list(None, None, None, Some(usize::MAX)))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(memories(&documents), vec![one]);
+    assert!(next.is_none());
+}
+
+#[tokio::test]
+async fn mvp_list_excludes_externally_modified_document() {
+    let f = Fixture::new("mvp-list-tamper");
+    let a = f.save(f.create().await).await;
+    let b = f.save(f.create().await).await;
+    let c = f.save(f.create().await).await;
+    let all = sorted(vec![a, b, c]);
+    let victim = all[1].clone();
+    let document = f.read(&victim).await;
+    fs::write(f.document_path(&document), b"unexpected external change").unwrap();
+    let (documents, next) = listed(f.run(list(None, None, None, Some(2))).await.unwrap());
+    assert_eq!(memories(&documents), vec![all[0].clone()]);
+    // The unverified head still consumed its cursor position.
+    assert_eq!(next.as_deref(), Some(victim.as_str()));
+    let (documents, next) = listed(
+        f.run(list(None, None, next.as_deref(), Some(2)))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(memories(&documents), vec![all[2].clone()]);
+    assert!(next.is_none());
 }

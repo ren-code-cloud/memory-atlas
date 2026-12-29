@@ -20,6 +20,8 @@ interface BrainVisualizationProps {
   connectionsVisible: boolean;
   onSelect: (id: string) => void;
   compact: boolean;
+  /** Allow pointer panning. The legacy explorer keeps the camera directed. */
+  enablePan?: boolean;
 }
 
 /**
@@ -97,6 +99,7 @@ export function BrainVisualization({
   connectionsVisible,
   onSelect,
   compact,
+  enablePan = false,
 }: BrainVisualizationProps) {
   const reducedMotion = usePrefersReducedMotion();
   const { theme } = useTheme();
@@ -150,7 +153,7 @@ export function BrainVisualization({
         <OrbitControls
           makeDefault
           target={[0, 0.05, 0]}
-          enablePan={false}
+          enablePan={enablePan}
           enableZoom={!compact}
           minDistance={5.5}
           maxDistance={26}

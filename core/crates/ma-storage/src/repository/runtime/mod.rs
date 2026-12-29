@@ -35,8 +35,18 @@ const MVP_MAX_REPOSITORIES: usize = 8;
 const MVP_MAX_CONCURRENT_OPENINGS: usize = 2;
 /// Default admitted callers per repository.
 pub(super) const MVP_MAX_OPERATIONS_PER_REPOSITORY: usize = 8;
-/// Default absolute admission deadline.
-pub(super) const MVP_ADMISSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Default admission deadline: queueing, supervisor open/revalidation and
+/// authorization resolves, excluding worker execution (MA-RUNTIME-R1).
+/// Sized at roughly 3.6x the worst successful Windows-native round observed
+/// in the pre-change browser evidence (see
+/// `docs/implementation/ma-runtime-r1-evidence/latency-before.json`).
+pub(super) const MVP_ADMISSION_TIMEOUT: Duration = Duration::from_secs(20);
+/// Default execution deadline: one worker operation after confirmation,
+/// including the publish recovery-proof execution (MA-RUNTIME-R1). The
+/// worker is synchronous and cannot be cancelled mid-operation; expiry
+/// fails the caller response closed while the operation converges through
+/// its existing settlement/idempotency machinery.
+pub(super) const MVP_EXECUTION_TIMEOUT: Duration = Duration::from_secs(20);
 /// Idle interval before retirement.
 const MVP_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Graceful shutdown target.
@@ -59,7 +69,12 @@ pub(crate) struct RepositoryRuntimeConfig {
     max_repositories: usize,
     max_concurrent_openings: usize,
     max_operations_per_repository: usize,
-    admission_timeout: Duration,
+    /// Read by the access service so its deadlines match the validated
+    /// runtime configuration exactly (MA-RUNTIME-R1).
+    pub(super) admission_timeout: Duration,
+    /// Validated execution bound, read by the access service at
+    /// construction and by the test-only config seam.
+    pub(super) execution_timeout: Duration,
     idle_timeout: Duration,
     shutdown_timeout: Duration,
     /// Test-only deterministic worker gate. Absent in production.
@@ -75,6 +90,7 @@ impl RepositoryRuntimeConfig {
             max_concurrent_openings: MVP_MAX_CONCURRENT_OPENINGS,
             max_operations_per_repository: MVP_MAX_OPERATIONS_PER_REPOSITORY,
             admission_timeout: MVP_ADMISSION_TIMEOUT,
+            execution_timeout: MVP_EXECUTION_TIMEOUT,
             idle_timeout: MVP_IDLE_TIMEOUT,
             shutdown_timeout: MVP_SHUTDOWN_TIMEOUT,
             #[cfg(test)]
@@ -88,6 +104,7 @@ impl RepositoryRuntimeConfig {
             && self.max_concurrent_openings > 0
             && self.max_operations_per_repository > 0
             && !self.admission_timeout.is_zero()
+            && !self.execution_timeout.is_zero()
             && !self.idle_timeout.is_zero()
             && !self.shutdown_timeout.is_zero();
         let bounded = self.max_repositories <= MVP_MAX_REPOSITORIES
@@ -95,6 +112,7 @@ impl RepositoryRuntimeConfig {
             && self.max_concurrent_openings <= self.max_repositories
             && self.max_operations_per_repository <= MVP_MAX_OPERATIONS_PER_REPOSITORY
             && self.admission_timeout <= MAX_DURATION
+            && self.execution_timeout <= MAX_DURATION
             && self.idle_timeout <= MAX_DURATION
             && self.shutdown_timeout <= MAX_DURATION;
         let admitted = matches!(
@@ -205,24 +223,40 @@ pub(super) struct AdmissionReservation {
 /// The turn remains charged until synchronous work ends, even on cancellation.
 pub(super) struct Inspection {
     pub(super) approval: Option<Box<super::access::ApprovalJob>>,
-    pub(super) grant: Option<tokio::sync::oneshot::Sender<mpsc::SyncSender<()>>>,
-    pub(super) deadline: Instant,
+    /// The service answers on this channel with the execution deadline.
+    /// It is computed when the service confirms, so the execution window
+    /// starts at confirmation, not at admission (MA-RUNTIME-R1).
+    pub(super) grant: Option<tokio::sync::oneshot::Sender<mpsc::SyncSender<Instant>>>,
+    /// Admission deadline: queueing, supervisor dispatch and the service's
+    /// authorization resolves. Worker execution is bounded separately by
+    /// the deadline returned from [`Inspection::wait_confirmation`].
+    pub(super) admission_deadline: Instant,
     pub(super) _turn: Arc<super::access::Turn>,
 }
 
 impl Inspection {
-    fn confirmed(&mut self) -> bool {
+    /// Waits for the service confirmation within the admission deadline.
+    /// Returns the execution deadline carried by the confirmation.
+    fn wait_confirmation(&mut self) -> Option<Instant> {
         let (tx, rx) = mpsc::sync_channel(1);
-        if Instant::now() >= self.deadline {
-            return false;
+        if Instant::now() >= self.admission_deadline {
+            return None;
         }
-        self.grant
+        if !self
+            .grant
             .take()
             .is_some_and(|grant| grant.send(tx).is_ok())
-            && rx
-                .recv_timeout(self.deadline.saturating_duration_since(Instant::now()))
-                .is_ok()
-            && Instant::now() < self.deadline
+        {
+            return None;
+        }
+        let execution_deadline = rx
+            .recv_timeout(
+                self.admission_deadline
+                    .saturating_duration_since(Instant::now()),
+            )
+            .ok()?;
+        (Instant::now() < self.admission_deadline && execution_deadline > Instant::now())
+            .then_some(execution_deadline)
     }
 }
 
@@ -283,6 +317,69 @@ impl RepositoryOpenReceipt {
     }
 }
 
+/// Aggregate timing for one admission stage. Durations only; no
+/// repository, session or operation-content labels are ever recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StageTiming {
+    /// Completed observations.
+    pub count: u64,
+    /// Summed observed duration in microseconds.
+    pub total_micros: u64,
+    /// Longest single observed duration in microseconds.
+    pub max_micros: u64,
+}
+
+/// Aggregate, identifier-free service diagnostics (MA-RUNTIME-R1).
+///
+/// Populated by `PersonalRepositoryService` (the supervisor snapshot
+/// carries the zero value). Counts and durations only: no memory content,
+/// identifiers, secrets or paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AccessDiagnostics {
+    /// All identity-authority resolves (before admission, revalidation,
+    /// final authorization).
+    pub resolve: StageTiming,
+    /// Wait for the per-repository serial lock.
+    pub serial_queue_wait: StageTiming,
+    /// Submit to supervisor/worker confirmation.
+    pub supervisor_open_wait: StageTiming,
+    /// Confirmation to worker settlement (execution window).
+    pub execution_wait: StageTiming,
+    /// Live-owner fence check inside the worker.
+    pub fence_check: StageTiming,
+    /// Publish/resume recovery-proof execution (publish only).
+    pub recovery_proof: StageTiming,
+    /// Worker operation time for publish/resume, including the fence;
+    /// `fence_check` reports the fence portion separately.
+    pub worker_publish: StageTiming,
+    /// Worker operation time for list (graph pages ride on list).
+    pub worker_list: StageTiming,
+    /// Worker operation time for read/history.
+    pub worker_read: StageTiming,
+    /// Worker operation time for search.
+    pub worker_search: StageTiming,
+    /// Worker operation time for prepare, index maintenance and approval
+    /// commands.
+    pub worker_other: StageTiming,
+    /// Requests admitted and completed (any ready/status outcome).
+    pub outcomes_success: u64,
+    /// Requests whose admission deadline expired while queueing,
+    /// dispatching or revalidating.
+    pub outcomes_admission_timeout: u64,
+    /// Requests whose execution deadline expired after confirmation.
+    /// The operation may still converge idempotently on retry.
+    pub outcomes_execution_timeout: u64,
+    /// Requests rejected immediately by a full admission bound.
+    pub outcomes_capacity: u64,
+    /// Requests denied by genuine authorization checks.
+    pub outcomes_denied: u64,
+    /// Requests rejected for a missing/invalid session.
+    pub outcomes_authentication_required: u64,
+    /// Requests failed by operational unavailability (authority, store,
+    /// worker or execution failures) rather than authorization.
+    pub outcomes_unavailable: u64,
+}
+
 /// Point-in-time deployment totals. No repository or session labels are
 /// collected. A snapshot cannot authorize access or reserve capacity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +405,9 @@ pub struct RepositoryRuntimeSnapshot {
     pub available_opening_slots: usize,
     /// Admission has closed and cleanup is in progress.
     pub closing: bool,
+    /// Aggregate service diagnostics. Zero in supervisor-origin snapshots;
+    /// `PersonalRepositoryService::metrics` overlays the live counters.
+    pub diagnostics: AccessDiagnostics,
 }
 
 /// Payload-free runtime failure.
@@ -531,9 +631,10 @@ impl RepositoryRuntime {
         binding: VerifiedRepositoryBinding,
         inspection: Option<Inspection>,
     ) -> Result<RepositoryOpenReceipt, RepositoryRuntimeError> {
-        let deadline = inspection
-            .as_ref()
-            .map_or_else(|| Instant::now() + self.admission_timeout, |op| op.deadline);
+        let deadline = inspection.as_ref().map_or_else(
+            || Instant::now() + self.admission_timeout,
+            |op| op.admission_deadline,
+        );
         // The global budget is reserved before anything enters ingress, so
         // queued and supervisor-held callers share one checked limit.
         let mut reservation = self
@@ -544,6 +645,43 @@ impl RepositoryRuntime {
         reservation.inspection = inspection;
         let event = RuntimeEvent::EnsureOpen {
             binding,
+            response,
+            deadline,
+            reservation,
+        };
+        match self.ingress.try_send(event) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => {
+                return Err(RepositoryRuntimeError::CapacityExceeded)
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                return Err(RepositoryRuntimeError::RuntimeClosed)
+            }
+        }
+        match receiver.await {
+            Ok(result) => result,
+            Err(_) => Err(RepositoryRuntimeError::RuntimeClosed),
+        }
+    }
+
+    /// MVP-03B: submits one inspection to an already-open entry by
+    /// repository id, for the sessionless indexing principal. The entry
+    /// must already be open (an owner session opened it); otherwise this
+    /// fails with `RepositoryUnavailable` and the caller retries later.
+    pub(super) async fn submit_existing(
+        &self,
+        repository_id: String,
+        inspection: Inspection,
+    ) -> Result<RepositoryOpenReceipt, RepositoryRuntimeError> {
+        let deadline = inspection.admission_deadline;
+        let mut reservation = self
+            .reservations
+            .try_reserve()
+            .ok_or(RepositoryRuntimeError::CapacityExceeded)?;
+        let (response, receiver) = tokio::sync::oneshot::channel();
+        reservation.inspection = Some(inspection);
+        let event = RuntimeEvent::EnsureOpenExisting {
+            repository_id,
             response,
             deadline,
             reservation,

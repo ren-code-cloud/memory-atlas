@@ -15,5 +15,11 @@ fs2.workspace = true
 ma-identity = { path = "../ma-identity" }
 tokio = { workspace = true, features = ["sync"] }
 
+# Test-only: agent fixture tests mint real integration credentials via
+# the sanctioned AccountsStore issue path. Never a normal dependency.
+[dev-dependencies]
+ma-accounts = { path = "../ma-accounts" }
+ma-identity = { path = "../ma-identity", features = ["test-support"] }
+
 [lints]
 workspace = true

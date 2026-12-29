@@ -35,6 +35,27 @@ pub struct AgentPrincipal {
 }
 
 impl AgentPrincipal {
+    /// Crate-private verified construction (decision D-06,
+    /// MA-IMP-00R1-APPROVED-DECISION-REGISTER): the principal id is derived
+    /// as `agent:<integration_id>` from a validated integration lookup.
+    /// Callers never supply a principal id or any authority-bearing field
+    /// beyond the validated integration identity and its owner binding.
+    pub(crate) fn verified_agent(
+        integration_id: &str,
+        owner_user_id: &str,
+    ) -> Result<Self, crate::IdentityError> {
+        if integration_id.is_empty() || owner_user_id.is_empty() {
+            return Err(crate::IdentityError::InvalidCredentials);
+        }
+        let principal_id = PrincipalId::new(format!("agent:{integration_id}"))
+            .map_err(|_| crate::IdentityError::InvalidCredentials)?;
+        Ok(Self {
+            principal_id,
+            integration_id: integration_id.to_owned(),
+            owner_user_id: owner_user_id.to_owned(),
+        })
+    }
+
     pub fn principal_id(&self) -> &PrincipalId {
         &self.principal_id
     }

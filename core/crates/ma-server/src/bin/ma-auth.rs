@@ -1,10 +1,15 @@
-//! Standalone Memory Atlas authentication runtime.
+//! Standalone Memory Atlas runtime.
 //!
-//! Independent of PostgreSQL and AI services. Two subcommands:
+//! Independent of PostgreSQL and AI services. Subcommands:
 //!
 //! - `init`: protected local first-account initialization. Refuses a
 //!   nonempty deployment root and reads the password from stdin.
-//! - `serve`: HTTP authentication surface with graceful shutdown.
+//! - `serve`: the standalone HTTP runtime with the authentication surface,
+//!   public health/readiness, the personal repository service and graceful
+//!   shutdown.
+//! - `backup`, `verify-backup`, `restore`: deployment backup tooling
+//!   (MA-MVP-D). See `ma_server::backup`.
+//! - `integration`: agent token issue/revoke/rotate.
 //!
 //! The legacy shared `API_TOKEN` is never read.
 
@@ -12,12 +17,14 @@ use std::error::Error;
 use std::io::BufRead;
 use std::net::{IpAddr, SocketAddr};
 
+use ma_accounts::{AccountsError, AccountsStore, EmailIdentifier};
 use ma_identity::{
     DeploymentRoot, PasswordAuthority, DEPLOYMENT_AUDIENCE_ENV, DEPLOYMENT_ROOT_ENV,
 };
 use ma_server::auth::{
-    initialize_local_deployment, router, AuthConfig, AuthState, CookieMode, DEFAULT_MAX_BODY_BYTES,
+    initialize_local_deployment, AuthConfig, CookieMode, DEFAULT_MAX_BODY_BYTES,
 };
+use ma_server::standalone::{serve, StandaloneState};
 use tokio::net::TcpListener;
 
 struct Arguments {
@@ -39,10 +46,44 @@ enum Command {
         cookie_mode: CookieMode,
         audience: String,
     },
+    IntegrationIssue {
+        data_root: String,
+        email: String,
+        platform: String,
+        scopes: Vec<String>,
+    },
+    IntegrationRevoke {
+        data_root: String,
+        integration_id: String,
+    },
+    IntegrationRotate {
+        data_root: String,
+        integration_id: String,
+    },
+    Backup {
+        data_root: String,
+        out: String,
+        label: Option<String>,
+    },
+    VerifyBackup {
+        backup: String,
+    },
+    Restore {
+        backup: String,
+        data_root: String,
+    },
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() {
+    if let Err(error) = run().await {
+        // Display, not Debug: sanitized category text without internals.
+        eprintln!("ma-auth: {error}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
     let arguments = parse_arguments(std::env::args().skip(1))?;
     match arguments.command {
         Command::Init {
@@ -75,6 +116,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             std::env::set_var(DEPLOYMENT_ROOT_ENV, &data_root);
             std::env::set_var(DEPLOYMENT_AUDIENCE_ENV, &audience);
             let deployment = DeploymentRoot::from_environment()?;
+            // Opens the existing accounts store only. Never creates one.
             let authority = std::sync::Arc::new(PasswordAuthority::open(&deployment)?);
             let config = AuthConfig::new(
                 cookie_mode,
@@ -83,16 +125,110 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 DEFAULT_MAX_BODY_BYTES,
                 audience,
             )?;
-            let app = router(AuthState::new(authority, config));
-            let listener = TcpListener::bind(bind).await?;
-            println!("authentication runtime listening on {bind}");
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(shutdown_signal())
-            .await?;
-            println!("authentication runtime stopped");
+            let state = std::sync::Arc::new(StandaloneState::new(deployment, authority, config)?);
+            let listener = TcpListener::bind(bind).await.map_err(|error| {
+                std::io::Error::new(error.kind(), format!("cannot bind {bind}: {error}"))
+            })?;
+            println!("standalone runtime listening on {bind}");
+            serve(state, listener, shutdown_signal()).await?;
+            println!("standalone runtime stopped");
+        }
+        Command::IntegrationIssue {
+            data_root,
+            email,
+            platform,
+            scopes,
+        } => {
+            std::env::set_var(DEPLOYMENT_ROOT_ENV, &data_root);
+            let deployment = DeploymentRoot::from_environment()?;
+            let mut store = AccountsStore::open(deployment.path())?;
+            let identifier = EmailIdentifier::parse(&email).map_err(|_| "invalid owner email")?;
+            let owner = store
+                .find_user_by_normalized_email(&identifier)?
+                .ok_or("owner account not found")?;
+            // Sanitized surface: controlled invalid-input categories are
+            // shown as-is; every other store error collapses to one
+            // generic message (no SQL or account internals leak).
+            let (integration_id, token) = store
+                .issue_integration(&owner.user_id, &platform, &scopes)
+                .map_err(|error| match error {
+                    AccountsError::InvalidInput(message) => message,
+                    _ => "integration issue failed".to_owned(),
+                })?;
+            eprintln!("warning: integration {integration_id} issued; store this token now, it will not be shown again");
+            println!("{token}");
+        }
+        Command::IntegrationRevoke {
+            data_root,
+            integration_id,
+        } => {
+            std::env::set_var(DEPLOYMENT_ROOT_ENV, &data_root);
+            let deployment = DeploymentRoot::from_environment()?;
+            let mut store = AccountsStore::open(deployment.path())?;
+            store.revoke_integration(&integration_id)?;
+            println!("revoked {integration_id}");
+        }
+        Command::IntegrationRotate {
+            data_root,
+            integration_id,
+        } => {
+            std::env::set_var(DEPLOYMENT_ROOT_ENV, &data_root);
+            let deployment = DeploymentRoot::from_environment()?;
+            let mut store = AccountsStore::open(deployment.path())?;
+            let token = store.rotate_integration(&integration_id)?;
+            eprintln!("warning: integration {integration_id} rotated; store this token now, it will not be shown again");
+            println!("{token}");
+        }
+        Command::Backup {
+            data_root,
+            out,
+            label,
+        } => {
+            let receipt = ma_server::backup::create_backup(
+                std::path::Path::new(&data_root),
+                std::path::Path::new(&out),
+                label.as_deref(),
+            )?;
+            println!("backup complete: {out}");
+            println!("label: {}", label.as_deref().unwrap_or("-"));
+            println!(
+                "files: {} bytes: {} manifest_sha256: {}",
+                receipt.file_count, receipt.total_bytes, receipt.manifest_sha256
+            );
+            println!("excluded: {}", receipt.excluded.join(","));
+        }
+        Command::VerifyBackup { backup } => {
+            let report = ma_server::backup::verify_backup(std::path::Path::new(&backup))?;
+            if report.passed {
+                println!(
+                    "PASS files={} bytes={} manifest_sha256={}",
+                    report.file_count, report.total_bytes, report.manifest_sha256
+                );
+            } else {
+                println!(
+                    "FAIL files={} bytes={} mismatches={}",
+                    report.file_count,
+                    report.total_bytes,
+                    report.mismatches.len()
+                );
+                for mismatch in &report.mismatches {
+                    println!("mismatch: {mismatch}");
+                }
+                return Err("backup verification failed".into());
+            }
+        }
+        Command::Restore { backup, data_root } => {
+            let report = ma_server::backup::restore_backup(
+                std::path::Path::new(&backup),
+                std::path::Path::new(&data_root),
+            )?;
+            println!(
+                "restored files={} bytes={} from {backup}",
+                report.file_count, report.total_bytes
+            );
+            println!("label: {}", report.label.as_deref().unwrap_or("-"));
+            println!("created_at: {}", report.created_at);
+            println!("to: {data_root}");
         }
     }
     Ok(())
@@ -101,7 +237,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 fn parse_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Arguments, String> {
     let subcommand = arguments
         .next()
-        .ok_or("missing subcommand: init or serve")?;
+        .ok_or("missing subcommand: init, serve, backup, verify-backup, restore or integration")?;
     let mut values: Vec<String> = arguments.collect();
     let secure_occurrences = values.iter().filter(|value| *value == "--secure").count();
     if secure_occurrences > 1 {
@@ -109,6 +245,14 @@ fn parse_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Argume
     }
     let secure_flag = secure_occurrences == 1;
     values.retain(|value| value != "--secure");
+    let integration_action = if subcommand == "integration" {
+        if values.is_empty() {
+            return Err("missing integration subcommand: issue, revoke or rotate".to_owned());
+        }
+        Some(values.remove(0))
+    } else {
+        None
+    };
     let mut take = |flag: &str| -> Option<String> {
         let index = values.iter().position(|value| value == flag)?;
         if index + 1 >= values.len() {
@@ -175,6 +319,82 @@ fn parse_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Argume
                 trusted_proxies,
                 cookie_mode,
                 audience,
+            }
+        }
+        "backup" => {
+            if secure_flag {
+                return Err("--secure is only valid for serve".to_owned());
+            }
+            let data_root = take("--data-root").ok_or("--data-root is required")?;
+            let out = take("--out").ok_or("--out is required")?;
+            let label = take("--label");
+            Command::Backup {
+                data_root,
+                out,
+                label,
+            }
+        }
+        "verify-backup" => {
+            if secure_flag {
+                return Err("--secure is only valid for serve".to_owned());
+            }
+            let backup = take("--backup").ok_or("--backup is required")?;
+            Command::VerifyBackup { backup }
+        }
+        "restore" => {
+            if secure_flag {
+                return Err("--secure is only valid for serve".to_owned());
+            }
+            let backup = take("--backup").ok_or("--backup is required")?;
+            let data_root = take("--data-root").ok_or("--data-root is required")?;
+            Command::Restore { backup, data_root }
+        }
+        "integration" => {
+            if secure_flag {
+                return Err("--secure is only valid for serve".to_owned());
+            }
+            let data_root = take("--data-root")
+                .or_else(|| std::env::var(DEPLOYMENT_ROOT_ENV).ok())
+                .filter(|value| !value.is_empty())
+                .ok_or("--data-root is required")?;
+            match integration_action.as_deref() {
+                Some("issue") => {
+                    let email = take("--email").ok_or("--email is required")?;
+                    let platform = take("--platform").ok_or("--platform is required")?;
+                    let scopes_raw = take("--scopes").unwrap_or_else(|| "read".to_owned());
+                    let scopes: Vec<String> = scopes_raw
+                        .split(',')
+                        .map(|scope| scope.trim().to_owned())
+                        .filter(|scope| !scope.is_empty())
+                        .collect();
+                    if scopes.is_empty() {
+                        return Err("--scopes must name at least one scope".to_owned());
+                    }
+                    Command::IntegrationIssue {
+                        data_root,
+                        email,
+                        platform,
+                        scopes,
+                    }
+                }
+                Some("revoke") => {
+                    let integration_id =
+                        take("--integration-id").ok_or("--integration-id is required")?;
+                    Command::IntegrationRevoke {
+                        data_root,
+                        integration_id,
+                    }
+                }
+                Some("rotate") => {
+                    let integration_id =
+                        take("--integration-id").ok_or("--integration-id is required")?;
+                    Command::IntegrationRotate {
+                        data_root,
+                        integration_id,
+                    }
+                }
+                Some(other) => return Err(format!("unknown integration subcommand {other}")),
+                None => return Err("missing integration subcommand".to_owned()),
             }
         }
         other => return Err(format!("unknown subcommand {other}")),
@@ -334,6 +554,139 @@ mod tests {
             "Ada",
             "--email",
             "ada@example.test",
+            "--secure",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn integration_subcommands_parse() {
+        match args(&[
+            "integration",
+            "issue",
+            "--data-root",
+            "/tmp/root",
+            "--email",
+            "ada@example.test",
+            "--platform",
+            "opencode",
+            "--scopes",
+            "read,propose",
+        ])
+        .expect("issue args")
+        .command
+        {
+            Command::IntegrationIssue {
+                email,
+                platform,
+                scopes,
+                ..
+            } => {
+                assert_eq!(email, "ada@example.test");
+                assert_eq!(platform, "opencode");
+                assert_eq!(scopes, vec!["read".to_owned(), "propose".to_owned()]);
+            }
+            _ => panic!("expected integration issue"),
+        }
+        assert!(args(&["integration", "issue", "--data-root", "/tmp/root"]).is_err());
+        assert!(args(&["integration", "revoke", "--data-root", "/tmp/root"]).is_err());
+        assert!(args(&["integration", "bogus", "--data-root", "/tmp/root"]).is_err());
+        assert!(args(&["integration"]).is_err());
+        match args(&[
+            "integration",
+            "rotate",
+            "--data-root",
+            "/tmp/root",
+            "--integration-id",
+            "int-1",
+        ])
+        .expect("rotate args")
+        .command
+        {
+            Command::IntegrationRotate { integration_id, .. } => {
+                assert_eq!(integration_id, "int-1");
+            }
+            _ => panic!("expected integration rotate"),
+        }
+    }
+
+    #[test]
+    fn backup_subcommands_parse() {
+        match args(&[
+            "backup",
+            "--data-root",
+            "/tmp/root",
+            "--out",
+            "/tmp/backup",
+            "--label",
+            "MA-MVP-D",
+        ])
+        .expect("backup args")
+        .command
+        {
+            Command::Backup {
+                data_root,
+                out,
+                label,
+            } => {
+                assert_eq!(data_root, "/tmp/root");
+                assert_eq!(out, "/tmp/backup");
+                assert_eq!(label.as_deref(), Some("MA-MVP-D"));
+            }
+            _ => panic!("expected backup"),
+        }
+        match args(&["backup", "--data-root", "/tmp/root", "--out", "/tmp/backup"])
+            .expect("backup without label")
+            .command
+        {
+            Command::Backup { label, .. } => assert_eq!(label, None),
+            _ => panic!("expected backup"),
+        }
+        assert!(
+            args(&["backup", "--data-root", "/tmp/root"]).is_err(),
+            "backup needs --out"
+        );
+        assert!(
+            args(&["backup", "--out", "/tmp/backup"]).is_err(),
+            "backup needs --data-root"
+        );
+        assert!(
+            args(&["verify-backup"]).is_err(),
+            "verify-backup needs --backup"
+        );
+        match args(&["verify-backup", "--backup", "/tmp/backup"])
+            .expect("verify args")
+            .command
+        {
+            Command::VerifyBackup { backup } => assert_eq!(backup, "/tmp/backup"),
+            _ => panic!("expected verify-backup"),
+        }
+        assert!(
+            args(&["restore", "--backup", "/tmp/backup"]).is_err(),
+            "restore needs --data-root"
+        );
+        match args(&[
+            "restore",
+            "--backup",
+            "/tmp/backup",
+            "--data-root",
+            "/tmp/restored",
+        ])
+        .expect("restore args")
+        .command
+        {
+            Command::Restore { backup, data_root } => {
+                assert_eq!(backup, "/tmp/backup");
+                assert_eq!(data_root, "/tmp/restored");
+            }
+            _ => panic!("expected restore"),
+        }
+        assert!(args(&[
+            "backup",
+            "--data-root",
+            "/tmp/root",
+            "--out",
+            "/tmp/backup",
             "--secure",
         ])
         .is_err());

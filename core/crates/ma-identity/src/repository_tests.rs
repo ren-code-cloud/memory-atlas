@@ -787,3 +787,31 @@ async fn evidence_rollback_at_every_write() {
     let binding = active_binding(fixture.resolve(AUDIENCE).await.unwrap());
     crate::approval_store::rollback_probes(&binding);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn agent_owner_resolution_shares_registry_validation() {
+    let mut fixture = Fixture::create("agent-owner");
+    let owner = fixture.user_id.clone();
+    fixture.seed(&owner, &RepositorySeed::active(REPOSITORY_ID));
+    let record = crate::integration::IntegrationCredentialRecord {
+        integration_id: "int-agent-1".to_owned(),
+        owner_user_id: owner.clone(),
+        scopes: "[\"read\"]".to_owned(),
+        status: "active".to_owned(),
+        credential_hash: Some("a".repeat(64)),
+        previous_credential_hash: None,
+        grace_expires_at: None,
+    };
+    let (agent, _) =
+        crate::integration::verify_integration_credential(&record, &"a".repeat(64), CREATED)
+            .expect("verified agent");
+    let resolution = fixture
+        .authority()
+        .resolve_repository_for_owner(&agent)
+        .await
+        .expect("agent resolution");
+    let binding = active_binding(resolution);
+    assert_eq!(binding.repository_id(), REPOSITORY_ID);
+    assert_eq!(binding.owner_user_id(), owner.as_str());
+    assert_eq!(binding.owner_principal_id(), fixture.principal_id.as_str());
+}

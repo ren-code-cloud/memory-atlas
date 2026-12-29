@@ -11,6 +11,7 @@ use std::{
     fs::{File, OpenOptions},
     io,
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 pub enum LeaseSource<'a> {
@@ -128,6 +129,22 @@ pub enum Failure {
 }
 use Failure::*;
 type Result<T> = std::result::Result<T, Failure>;
+
+/// Genuine fence denials (unknown/expired session, wrong principal or
+/// owner, disabled account) stay `Unauthorized`. Every other accounts
+/// failure (SQLite busy/unavailable, lock contention, I/O, schema) is
+/// operational and maps to `Unavailable`, never to a denial
+/// (MA-RUNTIME-R1). The accounts error texts are never exposed.
+fn map_fence_error(error: ma_accounts::AccountsError) -> Failure {
+    match error {
+        ma_accounts::AccountsError::AuthenticationFailed
+        | ma_accounts::AccountsError::SessionUnavailable
+        | ma_accounts::AccountsError::UnsupportedActiveContext
+        | ma_accounts::AccountsError::AccountUnavailable => Unauthorized,
+        _ => Unavailable,
+    }
+}
+
 impl From<rusqlite::Error> for Failure {
     fn from(_: rusqlite::Error) -> Self {
         Unavailable
@@ -193,7 +210,7 @@ impl WriterLease {
                 b.owner_user_id(),
                 b.owner_principal_id(),
             )
-            .map_err(|_| Unauthorized)?;
+            .map_err(map_fence_error)?;
         // Never copy the accounts session identifier into repository audit.
         let session_binding = format!("{:x}", Sha256::digest(fence.session_id().as_bytes()));
         let ctx = Context {
@@ -533,6 +550,21 @@ impl WriterLease {
         b: &VerifiedRepositoryBinding,
         task: impl FnOnce() -> T,
     ) -> Result<T> {
+        self.with_live_owner_timed(authority, secret, b, task, &|_| {})
+    }
+
+    /// [`Self::with_live_owner`] plus aggregate fence timing: `on_fence`
+    /// receives the decision-fence transaction duration, measured after
+    /// the authority lock is acquired (lock queue wait is therefore not
+    /// included). No timing value carries identifiers.
+    pub fn with_live_owner_timed<T>(
+        &self,
+        authority: &PasswordAuthority,
+        secret: &SessionSecret,
+        b: &VerifiedRepositoryBinding,
+        task: impl FnOnce() -> T,
+        on_fence: &(dyn Fn(Duration) + Sync),
+    ) -> Result<T> {
         let root = authority.deployment.path();
         if !self.active
             || !b.is_bound_to_deployment(root)
@@ -541,6 +573,7 @@ impl WriterLease {
             return Err(Unauthorized);
         }
         let mut state = crate::password::lock_authority(&authority.state);
+        let fence_started = Instant::now();
         let _fence = state
             .store
             .decision_fence(
@@ -549,14 +582,77 @@ impl WriterLease {
                 b.owner_user_id(),
                 b.owner_principal_id(),
             )
-            .map_err(|_| Unauthorized)?;
+            .map_err(map_fence_error)?;
+        on_fence(fence_started.elapsed());
         Ok(task())
+    }
+
+    /// Agent fence (MA-MVP-C): validates only the captured writer-lease /
+    /// binding association (lease active, binding bound to this deployment,
+    /// lease database derives from the binding). No live human session is
+    /// checked and no authority lock is taken; callers must separately
+    /// resolve the verified binding for the agent's owner immediately
+    /// before dispatch. This never authorizes an approval command:
+    /// [`Self::execute`] remains human-session-only.
+    pub fn with_association_timed<T>(
+        &self,
+        authority: &PasswordAuthority,
+        b: &VerifiedRepositoryBinding,
+        task: impl FnOnce() -> T,
+        on_fence: &(dyn Fn(Duration) + Sync),
+    ) -> Result<T> {
+        let root = authority.deployment.path();
+        if !self.active
+            || !b.is_bound_to_deployment(root)
+            || self.database != root.join(b.database_ref())
+        {
+            return Err(Unauthorized);
+        }
+        let started = Instant::now();
+        let result = task();
+        on_fence(started.elapsed());
+        Ok(result)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// RT1-7 (mapping half): genuine fence denials stay `Unauthorized`;
+    /// every operational accounts failure is `Unavailable`, never a
+    /// denial (MA-RUNTIME-R1). The service-level simulation lives in
+    /// ma-storage access tests.
+    #[test]
+    fn rt1_fence_error_mapping_separates_denial_from_operational() {
+        for genuine in [
+            ma_accounts::AccountsError::AuthenticationFailed,
+            ma_accounts::AccountsError::SessionUnavailable,
+            ma_accounts::AccountsError::UnsupportedActiveContext,
+            ma_accounts::AccountsError::AccountUnavailable,
+        ] {
+            assert_eq!(map_fence_error(genuine), Unauthorized);
+        }
+        assert_eq!(
+            map_fence_error(ma_accounts::AccountsError::LockContention),
+            Unavailable
+        );
+        assert_eq!(
+            map_fence_error(ma_accounts::AccountsError::Sqlite(
+                rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(5),
+                    Some("database is locked".into()),
+                )
+            )),
+            Unavailable
+        );
+        assert_eq!(
+            map_fence_error(ma_accounts::AccountsError::InconsistentSchema(
+                "schema".into()
+            )),
+            Unavailable
+        );
+    }
+
     #[test]
     fn evidence_clock_boundary() {
         assert_eq!(check_time(1, 601, 600), Ok(()));

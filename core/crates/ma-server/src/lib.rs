@@ -1,19 +1,30 @@
 #![forbid(unsafe_code)]
 
 pub mod ai_client;
-pub mod auth;
 pub mod ai_fallback;
+pub mod auth;
+pub mod backup;
 pub mod catalog;
 pub mod context;
 pub mod decisions;
+pub mod embedding_client;
+pub mod fts_recovery;
 pub mod health;
+#[cfg(feature = "vector-index")]
+pub mod indexing_worker;
 pub mod knowledge;
+pub mod mcp;
 pub mod memory_read;
+pub mod personal_api;
+pub mod relationships;
 pub mod runtime;
 pub mod search;
 pub mod sessions;
+pub mod standalone;
 pub mod state;
 pub mod transport;
+#[cfg(feature = "vector-index")]
+pub mod vector_index;
 
 use std::net::{IpAddr, SocketAddr, TcpListener};
 

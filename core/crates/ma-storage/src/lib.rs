@@ -169,6 +169,12 @@ pub mod operational;
 pub mod scanner;
 pub mod settlement;
 
+mod embedding;
+
+pub use embedding::{
+    EmbeddingIdentity, EmbeddingIdentityError, Normalization, MAX_DIMENSIONS, MAX_IDENTITY_FIELD,
+};
+
 // Isolated operational v2 foundation. Not wired into production paths.
 #[cfg_attr(not(test), allow(dead_code))]
 mod repository;
@@ -176,7 +182,15 @@ mod repository;
 // Opaque, consistency-proven identity, validated physical paths and the held
 // writer lock. Fields and constructors stay private; only the closed
 // construction surface is public.
+pub use repository::indexing::{
+    IndexJob, IndexJobKind, IndexJobState, IndexingCommand, IndexingError, IndexingPrincipal,
+    IndexingResponse, IndexingStatus, ReconcileReport, VectorJobCounts,
+};
 pub use repository::personal;
+pub use repository::personal::FtsRecoveryReport;
+pub use repository::projects::{
+    normalize_workspace_path, ProjectRecord, ProjectUpsert, WorkspaceMappingResolution,
+};
 pub use repository::{
     OpenedRepository, PersonalRepositoryService, PersonalRepositoryStatus, RepositoryAccessError,
     RepositoryRuntimeSnapshot, RepositoryWriterLock, ValidatedRepositoryPaths,

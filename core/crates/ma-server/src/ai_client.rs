@@ -36,18 +36,19 @@ impl AiWorkerConfig {
     }
 }
 
-/// Parses AI worker settings from the environment. Never logs the token.
-pub fn ai_worker_config_from_env() -> Result<AiWorkerConfig, String> {
-    let base_url = std::env::var("AI_BASE_URL")
-        .ok()
+/// Parses AI worker settings from a caller-supplied lookup function. Never logs
+/// the token.
+pub fn ai_worker_config_from_lookup(
+    get: impl Fn(&str) -> Option<String>,
+) -> Result<AiWorkerConfig, String> {
+    let base_url = get("AI_BASE_URL")
         .map(|raw| raw.trim().to_owned())
         .filter(|raw| !raw.is_empty())
         .unwrap_or_else(|| "http://127.0.0.1:4320".to_owned());
     if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
         return Err("AI_BASE_URL must be an HTTP(S) URL".to_owned());
     }
-    let timeout_ms = std::env::var("AI_TIMEOUT_MS")
-        .ok()
+    let timeout_ms = get("AI_TIMEOUT_MS")
         .map(|raw| raw.trim().to_owned())
         .filter(|raw| !raw.is_empty())
         .map(|raw| {
@@ -58,8 +59,7 @@ pub fn ai_worker_config_from_env() -> Result<AiWorkerConfig, String> {
         })
         .transpose()?
         .unwrap_or(30_000);
-    let token = std::env::var("AI_INTERNAL_TOKEN")
-        .ok()
+    let token = get("AI_INTERNAL_TOKEN")
         .map(|raw| raw.trim().to_owned())
         .filter(|raw| !raw.is_empty());
     Ok(AiWorkerConfig {
@@ -68,6 +68,11 @@ pub fn ai_worker_config_from_env() -> Result<AiWorkerConfig, String> {
         has_token: token.is_some(),
         token,
     })
+}
+
+/// Parses AI worker settings from the environment. Never logs the token.
+pub fn ai_worker_config_from_env() -> Result<AiWorkerConfig, String> {
+    ai_worker_config_from_lookup(|key| std::env::var(key).ok())
 }
 
 /// Proves the Rust-to-Python path: GET {base}/healthz with the internal
@@ -92,16 +97,10 @@ pub async fn check_worker_health(config: &AiWorkerConfig) -> Result<u16, String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static AI_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn parses_ai_worker_defaults() {
-        let _guard = AI_ENV_LOCK.lock().expect("ai env lock");
-        std::env::remove_var("AI_TIMEOUT_MS");
-        std::env::remove_var("AI_INTERNAL_TOKEN");
-        let config = ai_worker_config_from_env().expect("defaults parse");
+        let config = ai_worker_config_from_lookup(|_| None).expect("defaults parse");
         assert_eq!(config.base_url, "http://127.0.0.1:4320");
         assert_eq!(config.timeout, Duration::from_millis(30_000));
         assert!(!config.has_token);
@@ -109,13 +108,16 @@ mod tests {
 
     #[test]
     fn rejects_bad_ai_worker_settings() {
-        let _guard = AI_ENV_LOCK.lock().expect("ai env lock");
-        std::env::set_var("AI_BASE_URL", "ftp://example.com");
-        assert!(ai_worker_config_from_env().is_err());
-        std::env::set_var("AI_BASE_URL", "http://127.0.0.1:4320");
-        std::env::set_var("AI_TIMEOUT_MS", "abc");
-        assert!(ai_worker_config_from_env().is_err());
-        std::env::remove_var("AI_TIMEOUT_MS");
-        std::env::remove_var("AI_BASE_URL");
+        assert!(ai_worker_config_from_lookup(|key| match key {
+            "AI_BASE_URL" => Some("ftp://example.com".to_owned()),
+            _ => None,
+        })
+        .is_err());
+        assert!(ai_worker_config_from_lookup(|key| match key {
+            "AI_BASE_URL" => Some("http://127.0.0.1:4320".to_owned()),
+            "AI_TIMEOUT_MS" => Some("abc".to_owned()),
+            _ => None,
+        })
+        .is_err());
     }
 }

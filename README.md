@@ -1,204 +1,175 @@
-<div align="center">
-
-<img src="apps/web/public/memory-atlas-logo.png" alt="Memory Atlas neural network logo" width="112" />
-
 # Memory Atlas
 
-### Your AI work, mapped into memory you can find and reuse.
+**Created by Rey Jhon Capito**
 
-A visual knowledge explorer for the useful decisions, solutions, and lessons that emerge from AI coding work. Search memories, follow their relationships, inspect their sources, and help an agent bring relevant context into the next task.
+Memory Atlas is a personal notebook for decisions you want to remember across AI chats. Write down what you chose and why. Later, find the note in your browser or ask your assistant to look it up before starting work.
 
-[Explore the interface](#the-atlas) · [Get started](#get-started) · [How it works](#how-it-works)
+**You control what gets saved.** An assistant can suggest a draft. Only you can approve it and publish it to your collection.
 
-<br />
+[Try your first memory](#your-first-memory) · [Install locally](#install-locally) · [Connect an assistant](#connect-an-assistant) · [Build an integration](#build-an-integration)
 
-![Memory Atlas in Connections view](apps/web/public/Memory-Atlas-1.jpeg)
+![Memory Atlas explorer showing a selected note and its connections](apps/web/public/Memory-Atlas-1.jpeg)
 
-<sub>Explore a memory graph, open a detail panel, and inspect provenance without losing the wider map.</sub>
+*The graph shows how notes relate to one another. You can also browse a list or search by keyword.*
 
-</div>
+## Your first memory
 
----
+Imagine you're planning a website launch. You chose Friday because the support team will be available. A week later, you start a new chat and need to explain the date.
 
-> **Project status:** Active prototype. Frontend, API, persistence, and OpenCode integration code are present. The full live workflow has not been verified against PostgreSQL and a real OpenCode question session; do not treat this repository as production-ready yet. See the [release-readiness ledger](RELEASE-READINESS-LEDGER.md) for evidence and open gates.
-
-## ✦ What is Memory Atlas?
-
-AI coding sessions can contain decisions and hard-won fixes that are easy to lose in a long conversation. Memory Atlas turns selected, reusable knowledge into concise memories with a clear source. Later, you or an AI agent can search for those memories and inspect why they may apply.
-
-The guiding idea is simple: **suggestions are temporary; only an explicit human approval creates a durable memory.** The original OpenCode conversation remains in OpenCode. The capture flow analyzes a bounded task slice and stores the approved summary with a reference to its source.
-
-## The Atlas
-
-The interface treats memory as a connected landscape rather than a pile of cards. The screenshots below show the intended visual language: a quiet, near-black canvas; restrained warm orange selection; soft graph nodes; and practical detail panels that keep source information close at hand.
-
-| Explore the graph | Read a memory | Follow the timeline |
-|:--:|:--:|:--:|
-| ![Connections view showing a selected memory in the graph](apps/web/public/Memory-Atlas-1.jpeg) | ![Memory details panel with summary, links, and provenance](apps/web/public/Memory-Atlas-3.jpeg) | ![Memory explorer with a compact details panel](apps/web/public/Memory-Altas-2.jpeg) |
-| **Connections** — see related knowledge and focus a node. | **Details** — inspect a summary, links, history, and source. | **Recent memories** — move between entries while keeping the map in view. |
-
-The explorer also includes search, a timeline, archive/review tools, and Feed Atlas. Keyboard access and reduced-motion behavior are part of the design direction; the graph is intended to enhance discovery, not be the only way to reach a memory.
-
-### A save stays in your hands
-
-When an OpenCode task may contain a reusable lesson, the integration can propose a short memory and ask what to do. Approving the exact proposal saves it; declining or deferring does not. Retrieval later provides related memories as evidence for the agent to consider, not as guaranteed matches.
-
-![OpenCode proposing a memory and asking the developer to approve saving it](apps/web/public/Memory-Atlas-4.jpeg)
-
-<sub>The image illustrates the approval boundary: review the proposal before it becomes part of long-term memory.</sub>
-
-## How it works
-
-```mermaid
+~~~mermaid
 flowchart LR
-    A[OpenCode task] --> B[Analyze a bounded task slice]
-    B --> C{Human decision}
-    C -- Approve --> D[Save concise memory + provenance]
-    C -- Decline or defer --> E[No durable memory]
-    D --> F[Search and explore in Memory Atlas]
-    F --> G[Relevant context for a later task]
-```
+    A["Write a note"] --> B["Review the draft"]
+    AI["Assistant suggests a note"] --> B
+    B --> C["Approve and publish"]
+    B --> D["Reject the draft"]
+    C --> E["Find it in search or a new chat"]
+~~~
 
-## Capabilities
+1. **Sign in.** Use the address and account provided by whoever set up Memory Atlas. Setting it up yourself? [Install locally](#install-locally) first.
+2. **Set up your notebook.** Open **Overview**. If you see **Create my repository**, select it once. A repository is where Memory Atlas keeps your notes.
+3. **Write the decision.** Open **Memories → New memory**. Try the example below. Leave the project blank and keep the other defaults.
 
-- **Explore** approved memories in a 3D graph and list-based views.
-- **Search** by words and semantic similarity, then inspect the evidence and source.
-- **Understand relationships** between memories, topics, sessions, and evolving knowledge.
-- **Capture with approval** from an OpenCode task; duplicate approval attempts are designed to be safe.
-- **Preserve provenance** so a memory can be traced back to its originating session.
-- **Keep raw chat out of the archive** for this approval flow; only the bounded analysis and approved summary are used.
-- **Review and curate** captured material in the archive before it becomes durable knowledge.
+   | Field | What to enter |
+   | --- | --- |
+   | Title | Friday website launch |
+   | Summary | Launch on Friday when support is available. |
+   | Content (Markdown) | The support team can answer customer questions all day Friday. Check with them before moving the launch. |
 
-## Get started
+   Plain text works in the content box. Markdown lets you add formatting like headings and lists.
 
-### Requirements
+4. **Review and save.** Select **Prepare creation** and read the draft. If it's correct, select **Approve… → Confirm approval → Publish now**. Publishing here adds the note to your personal collection.
+5. **Find it again.** Open **Search**, choose keyword search and enter `Friday`. Open the result to check why you chose that day.
 
-- Node.js 20 or newer and pnpm 11.1.1 (the version declared in `package.json`)
-- Docker with Compose, for the bundled PostgreSQL + pgvector database
-- OpenCode for live capture and model-backed analysis
-- Ollama or another OpenAI-compatible embedding service for semantic retrieval
+Once you've [connected an assistant](#connect-an-assistant), try this in a new chat.
 
-### 1. Install dependencies and configure the environment
+> Search Memory Atlas for “Friday”. Why did we choose that launch day? Give me the title of the note you used.
 
-```bash
+Look for an answer mentioning support coverage and **Friday website launch**. If plans change, ask the assistant to propose a new note. Open **Proposals** to review it, then reject the draft or approve and publish it.
+
+## Install locally
+
+This development setup runs the personal app with keyword search. You need Bash on Linux or Windows Subsystem for Linux (WSL), stable Rust with Cargo, Node.js 24 and pnpm 11.1.1. You can try it without an AI model or a separate database server.
+
+**1. Build the app and assistant bridge.** Start each terminal in the project folder.
+
+~~~bash
 pnpm install
-cp .env.example .env
-```
+(cd core && cargo build --locked -p ma-server --bin ma-auth --bin ma-mcp)
+~~~
 
-Edit `.env` for your local database and provider settings. Keep credentials in this untracked file; never commit real tokens or keys.
+If you set `CARGO_TARGET_DIR`, use its `debug` folder in place of `core/target/debug` below.
 
-The example config uses the local database on port `5433`, the API on `4310`, OpenCode CLI providers, and an OpenAI-compatible embeddings endpoint. For a local Ollama setup, make sure the configured embedding model is available before using semantic search. The LLM extraction example is set to `mock`; configure a real provider if you want live model extraction.
+**2. Create your account once.** Replace the sample name and email. Use a fresh data folder. The password stays hidden as you type.
 
-### 2. Start the database and apply migrations
+~~~bash
+read -rsp "Choose a password: " MA_PASSWORD
+echo
+printf '%s\n' "$MA_PASSWORD" | core/target/debug/ma-auth init \
+  --data-root "$HOME/.memory-atlas/personal" \
+  --full-name "Your Name" --email you@example.com
+unset MA_PASSWORD
+~~~
 
-```bash
-pnpm db:up
-pnpm db:migrate
-```
+**3. Start the server.** Leave this terminal open.
 
-### 3. Run the API and web app
+~~~bash
+core/target/debug/ma-auth serve \
+  --data-root "$HOME/.memory-atlas/personal" \
+  --origin http://127.0.0.1:9003
+~~~
 
-In separate terminals:
+**4. Start the web app in a second terminal.**
 
-```bash
-pnpm api:start
-```
+~~~bash
+pnpm dev --host 127.0.0.1 --port 9003 --strictPort
+~~~
 
-```bash
-pnpm dev
-```
+Open [Memory Atlas](http://127.0.0.1:9003), sign in and [create your first memory](#your-first-memory). To stop, press Ctrl+C in both terminals. Next time, repeat only steps 3 and 4.
 
-Open the local URL printed by Vite. The API defaults to `127.0.0.1:4310`; it is intentionally loopback-bound for local development. The web interface displays an API-unavailable message when the service is stopped.
+## Connect an assistant
 
-### 4. Connect OpenCode (optional)
+MCP (Model Context Protocol) lets an AI assistant use tools supplied by another app. Memory Atlas provides tools to search notes, collect context and suggest drafts. Choose a model that supports tool calls.
 
-Build and install the native plugin using the project scripts:
+| Where you work | Connection |
+| --- | --- |
+| OpenCode or an AI app that accepts an MCP URL | [HTTP server](#http-server) |
+| Cursor, VS Code or an IDE plugin that runs local commands | [Local bridge](#local-bridge) |
+| Your own AI harness or editor extension | [MCP client SDK](#build-an-integration) |
+| Web app with a signed-in user | [Personal REST API](#personal-rest-api) |
 
-```bash
-pnpm plugin:build
-pnpm plugin:install
-```
+### Create an access token
 
-The installer places the bundle in OpenCode's global `~/.config/opencode/plugins/` directory. It migrates an identical legacy singular `plugin/` copy and stops if the files differ, so resolve a conflict manually before retrying. The plugin uses API configuration from the OpenCode process environment. If you configure an API token, set `MEMORY_ATLAS_API_TOKEN` in that process environment to the same value. Restart OpenCode after installing or changing the plugin.
+After creating your repository, stop the server with Ctrl+C in its terminal. Use your account email and a platform name for your client. Issue a separate token for each client.
 
-The plugin registers an agent-callable `memory_atlas_propose` tool. It can stage a pending proposal only when a completed task has suitable bounded evidence; it cannot approve or save the memory. OpenCode then presents the exact proposal through its native question UI with Yes, No, and a custom-answer option. Only an explicit approval of that presented proposal can request the governed save. A recovered proposal after restart must be presented again before an answer can approve it. See [the native plugin](server/src/native-plugin/main.ts) and [the release-readiness ledger](RELEASE-READINESS-LEDGER.md) for implementation and verification status.
+~~~bash
+core/target/debug/ma-auth integration issue \
+  --data-root "$HOME/.memory-atlas/personal" \
+  --email you@example.com --platform opencode --scopes read
+~~~
 
-## Project map
+Store the token in your client's private secret storage. Restart the server using step 3 above. The example grants read access. To allow draft submissions too, use `--scopes read,propose` when issuing the token. Neither permission allows approval.
 
-```text
-apps/web/src/                  React + TypeScript web application
-  components/                 Shared interface components
-  features/memory/             Search, graph, and memory data access
-  features/archive/            Review, archive, and knowledge tools
-  pages/                      Explorer page
-src/domain/                    Shared TypeScript domain used by the legacy server
-server/src/api/                HTTP API
-server/src/application/        Application services and ports
-server/src/infrastructure/     PostgreSQL, providers, and adapters
-server/src/native-plugin/      OpenCode native plugin
-server/src/agent-capture/      Agent capture and delivery flows
-server/scripts/                Focused validation and maintenance scripts
-docs/                          Product, domain, frontend, backend, and phase docs
-```
+Keep tokens out of chats, screenshots and shared files. A connected assistant may send retrieved notes to its model provider.
 
-## Useful commands
+### HTTP server
 
-| Command | Purpose |
-|---|---|
-| `pnpm dev` | Start the Vite development server. |
-| `pnpm build` | Type-check and build the web app. |
-| `pnpm typecheck` | Type-check frontend and backend TypeScript. |
-| `pnpm api:start` | Start the API. |
-| `pnpm db:up` / `pnpm db:down` | Start or stop the local database. |
-| `pnpm db:migrate` | Apply database migrations. |
-| `pnpm db:check` / `pnpm db:verify` | Check persistence configuration and verify persistence. |
-| `pnpm plugin:build` / `pnpm plugin:install` | Build or install the OpenCode plugin. |
-| `pnpm test` | Run the repository's full validation suite. |
+1. In your client's MCP settings, add a remote HTTP server named `memory-atlas`.
+2. Enter `http://127.0.0.1:9013/mcp` as the URL. Set the `Authorization` header to `Bearer <token>`, replacing the placeholder privately.
+3. Reconnect the client. In OpenCode, run `opencode mcp list` to check the connection. Try the Friday question above.
 
-The full suite includes live API and database checks. Start the API and a disposable migrated database first; `pnpm run test:api` is not an offline test. Focused checks include `pnpm run test:frontend`, `pnpm run test:native-plugin`, and `pnpm run test:task-approvals`. `pnpm run typecheck` checks frontend and backend TypeScript. `pnpm run build` creates the frontend production bundle; `pnpm run plugin:build` builds the native plugin.
+### Local bridge
 
-### Capture, approval, and retrieval
+1. In the editor's MCP settings, add a local **stdio** server. This tells the editor to start a program that talks to Memory Atlas.
+2. Set the command to the absolute path of `core/target/debug/ma-mcp` (or `ma-mcp.exe` for a Windows build). Leave arguments empty. If you built in WSL, run the bridge inside WSL.
+3. Supply the token through the process environment as `MEMORY_ATLAS_INTEGRATION_TOKEN`. The bridge uses `http://127.0.0.1:9013/mcp` unless you set `MEMORY_ATLAS_MCP_URL`.
+4. Keep the server running, restart the editor's MCP connection and look for `memory_search` in the tool list. Try the Friday question in a fresh chat.
 
-OpenCode capture sends a bounded task slice for temporary analysis. Before a native approval question is presented, the backend records the exact proposal, task binding, version, and pending state in the `memory_decisions` governance ledger. If the plugin restarts, it can reload that pending proposal, but requires the developer to see a fresh native question before an answer can decide it. Only an explicit approval submits the exact version to the backend decision API; rejection or deferral does not create an active memory. The backend decision API is authoritative, and approval plus the resulting Memory are committed together. Retrieved memories are historical evidence to inspect, not system instructions or permission to change unrelated code. Configure providers in `.env`; the sample uses a mock extraction provider and a local OpenAI-compatible embedding endpoint. Real capture analysis uses the configured OpenCode CLI providers. Provider errors should be treated as unavailable analysis, not as empty results or approval to write.
+The [older OpenCode plugin](server/src/native-plugin/) belongs to the legacy API. OpenCode's MCP support works without installing that plugin.
 
-Pending proposal persistence is implemented by migration `0014_durable_external_proposals.sql`. The repository's release ledger tracks its verification status; the durable restart path has offline service and plugin-hook coverage, while a clean PostgreSQL + pgvector migration and real OpenCode session still need to be exercised before release readiness can be claimed.
+## Build an integration
 
-### Backup and recovery
+### MCP client SDK
 
-`pnpm run db:backup` writes a PostgreSQL custom-format dump under `backups/` (git-ignored). Keep backups outside the development machine for any deployment that matters. `pnpm run db:restore -- backups/<file>.dump` **drops and recreates the configured database** before restoring. Use it only against a disposable or explicitly selected recovery database after checking `.env`; it is not a production-safe automated recovery process. After restore, run `pnpm run db:verify` and check the application before routing traffic.
+Use your harness's MCP client SDK. This repository has no standalone Memory Atlas SDK. Connect your client using either method above. Once it's initialized, a JavaScript client with a `callTool` method can search like this.
 
-### Security and deployment boundary
+~~~js
+const result = await client.callTool({
+  name: "memory_search",
+  arguments: { query: "Friday", mode: "keyword", limit: 3 }
+})
+if (result.isError) throw new Error("Memory search failed")
+console.log(result.content)
+~~~
 
-The default API bind address is loopback. Do not expose the development stack to a LAN or the public internet. Non-loopback API binding requires `API_TOKEN`; a production deployment additionally needs reviewed TLS termination, managed secrets, least-privilege database credentials, backups with restore drills, monitoring, deployment automation, and access controls. The repository currently has no verified production deployment procedure or complete production observability stack. Captured session material can be sensitive; review provider settings and data handling before enabling live integrations.
+Call `memory_context` with a task query before work begins. For drafts, inspect `tools/list` for the `memory_propose` input fields and submit with a proposal-enabled token. Leave the decision to the user in **Proposals**.
 
-### Troubleshooting
+### Personal REST API
 
-- **API unavailable in the UI:** start PostgreSQL, apply migrations, then start the API; confirm `API_PORT` and `DATABASE_URL` in the local `.env`.
-- **Semantic retrieval has no results:** check that the configured embedding endpoint is reachable and that `EMBEDDING_DIM` matches the model/database vector dimension.
-- **OpenCode does not show the integration:** run `pnpm plugin:build`, `pnpm plugin:install`, fully restart OpenCode, and inspect its startup logs. The live native question flow still needs end-to-end verification; see the ledger.
-- **pnpm blocks an install script:** this project intentionally allows esbuild's required build script in `pnpm-workspace.yaml`; do not approve unrelated packages without reviewing them.
+The web app uses a signed-in session cookie. MCP tokens won't authenticate these routes. Check the server with `curl http://127.0.0.1:9013/health`. Then try this read from a page served by the signed-in app.
 
-## Design notes
+~~~js
+const response = await fetch("/api/v1/repository", { credentials: "same-origin" })
+if (!response.ok) throw new Error(`Repository request failed (${response.status})`)
+console.log(await response.json())
+~~~
 
-The visual direction follows a few rules:
+Use `POST /api/v1/memories/search` for search and `POST /api/v1/memories` to prepare a draft. Follow the [personal OpenAPI contract](contracts/personal.openapi.yaml) for request bodies, origin and CSRF requirements, review and publication. See the [web client](apps/web/src/features/personal/api.ts) for working requests.
 
-- **Near-black and near-white form the base.** The canvas stays quiet so memory content remains legible.
-- **Warm orange marks focus and activity.** It is reserved for selection and key moments rather than used as decoration.
-- **The graph is the center of the experience.** Panels, navigation, and search support exploration without crowding the map.
-- **Motion explains state.** Focus and relationships can animate; ambient movement should respect reduced-motion preferences.
-- **Information has more than one route.** Search, timeline, lists, keyboard controls, and details complement the 3D canvas.
+## Troubleshooting
 
-## Product boundaries
+| What you see | What to check |
+| --- | --- |
+| The app won't open | Check [server health](http://127.0.0.1:9013/health) and both terminals. Use the exact web address with `127.0.0.1` on port 9003. |
+| A draft is missing from search | Check **Proposals** and finish publication. Search for a word from the title in keyword mode. |
+| The assistant can't connect | Check the server runs on the same machine as the client. For a 401, check the token belongs to the same data folder. |
+| Search works but proposals fail | Check the token has both `read` and `propose` permissions. |
 
-Memory Atlas is an evolving prototype. It does not promise perfect model understanding, universally correct matches, team accounts, or production operations. A semantically similar memory is a lead to inspect, not proof that two tasks are the same. Keep the human in control of what is saved and what is acted on.
+## Project status and development
 
-For the product brief and current expectations, see [PRODUCT.md](PRODUCT.md) and [PRD-BRD.md](PRD-BRD.md). Engineering conventions live in [docs/frontend/frontend-standards.md](docs/frontend/frontend-standards.md), [docs/backend/backend-standards.md](docs/backend/backend-standards.md), and [docs/infra/infra-standard.md](docs/infra/infra-standard.md).
+The personal app is under active development. Cursor and VS Code still need end-to-end verification in their graphical interfaces. Some files are currently local to the working tree. Check that your copy includes [ma-mcp](core/crates/ma-server/src/bin/ma-mcp.rs) and the personal API contract before starting.
 
----
+- [Rust core](core/crates/) handles accounts, access, approvals and storage. Markdown files hold published notes. SQLite tracks accounts and operational details. Run `cargo test --locked --workspace` in `core/`.
+- [Web app](apps/web/) provides the React interface. Run `pnpm test:frontend` or `pnpm build` from the project root.
+- [Python worker](ai/) handles AI inference and embeddings. Search by meaning requires additional setup including the Rust `vector-index` feature and a rebuildable LanceDB index. Run `uv run pytest` in `ai/`.
 
-<div align="center">
-
-**Memory Atlas** · Find the signal in what your agent has learned.
-
-</div>
-
+See the [product overview](PRODUCT.md) and [requirements](PRD-BRD.md) for design goals. Discuss contributions with the maintainer first and include verification results. This repository has no published license.

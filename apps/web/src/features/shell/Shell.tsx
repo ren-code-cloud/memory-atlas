@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { IconButton } from '@/components/atoms/IconButton/IconButton';
 import { CloseIcon, LogoutIcon, MenuIcon, MoonIcon, SunIcon } from '@/components/icons/icons';
+import { PageInfo } from '@/components/molecules/PageInfo/PageInfo';
 import { useTheme } from '@/app/theme';
 import { useAuth } from '@/features/auth';
 import { useIsCompactViewport } from '@/hooks/useMediaQuery';
 import { AuthMark } from '@/features/auth/AuthMark';
+import {
+  ArchiveView,
+  Dashboard,
+  MemoriesView,
+  ProjectsView,
+  ProposalsView,
+  SearchView,
+  clearArchiveLog,
+  useAgentProposalsQuery,
+  useRepositoryQuery,
+} from '@/features/personal';
 import { AccountView } from './AccountView';
-import { OverviewView } from './OverviewView';
 import { SessionsView } from './SessionsView';
 import {
   ACCOUNT_NAV,
@@ -16,6 +27,7 @@ import {
   type AppSection,
   type NavDestination,
 } from './navigation';
+import { PAGE_HELP } from './pageHelp';
 import { useAppLocation } from './useAppLocation';
 import styles from './Shell.module.css';
 
@@ -23,13 +35,19 @@ import styles from './Shell.module.css';
 export function Shell() {
   const { state, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const { section, navigate } = useAppLocation();
+  const { section, detail, navigate } = useAppLocation();
   const compact = useIsCompactViewport();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const authenticated = state.status === 'authenticated';
+  const repository = useRepositoryQuery();
+  const pendingProposals = useAgentProposalsQuery(
+    authenticated && repository.data?.status === 'ready',
+  );
+  const pendingCount = pendingProposals.data?.pendingCount ?? 0;
 
   const open = drawerOpen && compact;
 
@@ -59,8 +77,8 @@ export function Shell() {
   }, [open]);
 
   const onNavigate = useCallback(
-    (next: AppSection) => {
-      navigate(next);
+    (next: AppSection, nextDetail?: string | null) => {
+      navigate(next, nextDetail);
       if (open) {
         setDrawerOpen(false);
         mainRef.current?.focus();
@@ -68,6 +86,13 @@ export function Shell() {
     },
     [navigate, open],
   );
+
+  const onLogout = useCallback(() => {
+    // Never let archived identifiers or other personal client state survive
+    // a sign out.
+    clearArchiveLog();
+    void logout();
+  }, [logout]);
 
   const onDrawerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape') {
@@ -95,8 +120,10 @@ export function Shell() {
   const { principal } = state;
   const initial = principal.principalId.slice(0, 1).toUpperCase();
 
+  const memoriesLocked = section === 'memories';
+
   return (
-    <div className={`${styles.app} atmosphere`}>
+    <div className={`${styles.app} atmosphere${memoriesLocked ? ` ${styles.appLocked}` : ''}`}>
       <a className={styles.skipLink} href="#main-content">
         Skip to content
       </a>
@@ -137,6 +164,7 @@ export function Shell() {
                 key={item.id}
                 item={item}
                 current={section}
+                badge={item.section === 'proposals' && pendingCount > 0 ? pendingCount : undefined}
                 onNavigate={onNavigate}
               />
             ))}
@@ -155,7 +183,7 @@ export function Shell() {
               />
             ))}
             <li>
-              <button type="button" className={styles.navRow} onClick={() => void logout()}>
+              <button type="button" className={styles.navRow} onClick={onLogout}>
                 <LogoutIcon size={18} />
                 <span>Sign out</span>
               </button>
@@ -177,7 +205,10 @@ export function Shell() {
         />
       )}
 
-      <div className={styles.workspace} aria-hidden={open ? true : undefined}>
+      <div
+        className={`${styles.workspace}${memoriesLocked ? ` ${styles.workspaceLocked}` : ''}`}
+        aria-hidden={open ? true : undefined}
+      >
         <header className={styles.topbar}>
           <button
             ref={menuButtonRef}
@@ -190,8 +221,19 @@ export function Shell() {
           >
             <MenuIcon size={20} />
           </button>
-          <h1 className={styles.pageTitle}>{SECTION_TITLES[section]}</h1>
+          <div className={styles.titleGroup}>
+            <h1 className={styles.pageTitle}>{SECTION_TITLES[section]}</h1>
+            <PageInfo
+              title={PAGE_HELP[section].title}
+              label={PAGE_HELP[section].label}
+              description={PAGE_HELP[section].description}
+              routeKey={`${section}:${open ? 'drawer' : 'main'}`}
+            />
+          </div>
           <div className={styles.topbarControls}>
+            {section === 'memories' && (
+              <div id="memories-header-actions" className={styles.headerActions} />
+            )}
             <IconButton
               label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               onClick={toggleTheme}
@@ -209,15 +251,33 @@ export function Shell() {
               </span>
               <span className={styles.accountName}>{shortenIdentifier(principal.principalId, 8, 3)}</span>
             </button>
-            <IconButton label="Sign out" onClick={() => void logout()}>
+            <IconButton label="Sign out" onClick={onLogout}>
               <LogoutIcon size={18} />
             </IconButton>
           </div>
         </header>
 
-        <main id="main-content" ref={mainRef} className={styles.content} tabIndex={-1}>
+        <main
+          id="main-content"
+          ref={mainRef}
+          className={`${styles.content}${memoriesLocked ? ` ${styles.contentLocked}` : ''}`}
+          tabIndex={-1}
+        >
           {section === 'overview' ? (
-            <OverviewView onOpenAccount={() => onNavigate('account')} />
+            <Dashboard onNavigate={onNavigate} />
+          ) : section === 'memories' ? (
+            <MemoriesView
+              initialMemoryId={detail}
+              onOpenArchive={() => onNavigate('archive')}
+            />
+          ) : section === 'proposals' ? (
+            <ProposalsView onOpenMemory={(id) => onNavigate('memories', id)} />
+          ) : section === 'search' ? (
+            <SearchView />
+          ) : section === 'projects' ? (
+            <ProjectsView />
+          ) : section === 'archive' ? (
+            <ArchiveView />
           ) : section === 'account' ? (
             <AccountView />
           ) : (
@@ -232,10 +292,12 @@ export function Shell() {
 function NavRow({
   item,
   current,
+  badge,
   onNavigate,
 }: {
   item: NavDestination;
   current: AppSection;
+  badge?: number;
   onNavigate: (section: AppSection) => void;
 }) {
   const Icon = item.icon;
@@ -256,6 +318,11 @@ function NavRow({
         >
           <Icon size={18} />
           <span>{item.label}</span>
+          {badge !== undefined && badge > 0 && (
+            <span className={styles.navBadge} aria-label={`${badge} pending`}>
+              {badge}
+            </span>
+          )}
         </a>
       </li>
     );

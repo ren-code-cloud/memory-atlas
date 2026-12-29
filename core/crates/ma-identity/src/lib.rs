@@ -249,6 +249,27 @@
 //! }
 //! ```
 //!
+//! The integration credential record and its verifier are crate-private,
+//! so no downstream crate can forge an agent principal from a fabricated
+//! record. The only minting path is
+//! `PasswordAuthority::verify_integration_token` against the live store.
+//!
+//! ```compile_fail,E0432
+//! use ma_identity::IntegrationCredentialRecord;
+//!
+//! fn forge() -> IntegrationCredentialRecord {
+//!     IntegrationCredentialRecord {
+//!         integration_id: "int-1".into(),
+//!         owner_user_id: "victim".into(),
+//!         scopes: "[\"read\"]".into(),
+//!         status: "active".into(),
+//!         credential_hash: Some("a".repeat(64)),
+//!         previous_credential_hash: None,
+//!         grace_expires_at: None,
+//!     }
+//! }
+//! ```
+//!
 //! Request context, verified decisions and recovery proofs are closed.
 //!
 //! ```compile_fail,E0451
@@ -383,6 +404,7 @@ mod authority;
 mod decision;
 mod error;
 mod evidence;
+mod integration;
 mod password;
 mod persistence;
 mod principal;

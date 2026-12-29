@@ -182,6 +182,14 @@ impl AuthState {
     pub fn config(&self) -> &AuthConfig {
         &self.config
     }
+
+    /// The one identity authority this state shares with the repository
+    /// service (MA-MCP-READY R1). The in-process MCP endpoint verifies
+    /// bearer tokens against this same authority, so no second accounts
+    /// writer lock is ever taken.
+    pub(crate) fn authority(&self) -> &Arc<PasswordAuthority> {
+        &self.authority
+    }
 }
 
 /// Initializes the first local account for a deployment.
@@ -437,7 +445,14 @@ async fn revoke_session(
 }
 
 /// Enforces Origin and CSRF rules and adds response security headers.
-async fn transport_guard(State(state): State<AuthState>, request: Request, next: Next) -> Response {
+///
+/// Shared with sibling transport modules in this crate so the standalone
+/// personal API reuses exactly the accepted authentication protections.
+pub(crate) async fn transport_guard(
+    State(state): State<AuthState>,
+    request: Request,
+    next: Next,
+) -> Response {
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let headers = request.headers().clone();
@@ -502,7 +517,7 @@ fn csrf_token(session_secret: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn presented_session_cookie(config: &AuthConfig, headers: &HeaderMap) -> Option<String> {
+pub(crate) fn presented_session_cookie(config: &AuthConfig, headers: &HeaderMap) -> Option<String> {
     cookie_value(headers, config.cookie_mode.session_cookie_name())
 }
 
@@ -634,7 +649,6 @@ pub fn resolve_client_address(
 mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Mutex, MutexGuard};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use axum::body::to_bytes;
@@ -646,7 +660,6 @@ mod tests {
 
     const PASS: &str = "correct horse battery staple";
     const ORIGIN: &str = "http://127.0.0.1:9013";
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     struct TestRoot {
         path: PathBuf,
@@ -657,17 +670,23 @@ mod tests {
             static COUNTER: AtomicU64 = AtomicU64::new(0);
             let base = std::env::temp_dir().join("ma-imp-03c-2-http");
             std::fs::create_dir_all(&base).expect("fixture base");
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0);
-            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = base.join(format!(
-                "{label}-{}-{nanos:x}-{count:x}",
-                std::process::id()
-            ));
-            std::fs::create_dir(&path).expect("fixture");
-            Self { path }
+            for _ in 0..64 {
+                let nanos = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+                let candidate = base.join(format!(
+                    "{label}-{}-{nanos:x}-{count:x}",
+                    std::process::id()
+                ));
+                match std::fs::create_dir(&candidate) {
+                    Ok(()) => return Self { path: candidate },
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => panic!("create fixture directory: {error}"),
+                }
+            }
+            panic!("could not create a unique fixture directory");
         }
 
         fn path(&self) -> &std::path::Path {
@@ -682,19 +701,14 @@ mod tests {
     }
 
     struct Fixture {
-        _root: TestRoot,
         app: Router,
-        _guard: MutexGuard<'static, ()>,
+        _root: TestRoot,
     }
 
     impl Fixture {
         fn new(tag: &str) -> Self {
-            let guard = ENV_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let root = TestRoot::create(tag);
-            std::env::set_var(ma_identity::DEPLOYMENT_ROOT_ENV, root.path());
-            let deployment = DeploymentRoot::from_environment().expect("deployment root");
+            let deployment = DeploymentRoot::for_test_with_audience(root.path(), "memory-atlas");
             initialize_local_deployment(
                 &deployment,
                 "Ada Lovelace",
@@ -713,11 +727,36 @@ mod tests {
             )
             .expect("config");
             let app = router(AuthState::new(authority, config));
-            Self {
-                _root: root,
-                app,
-                _guard: guard,
-            }
+            Self { app, _root: root }
+        }
+
+        /// Asserts that `failures` armed exactly the first one-second delay,
+        /// then holds it open. Durable timestamps are whole seconds, so that
+        /// delay can end as soon as the clock reaches the next second.
+        fn hold_first_delay(&self, bucket: &str, failures: i64) {
+            let connection = rusqlite::Connection::open(self._root.path().join("accounts.sqlite3"))
+                .expect("raw fixture connection");
+            let (count, settled_at, blocked_until): (i64, String, Option<String>) = connection
+                .query_row(
+                    "SELECT attempt_count, updated_at, blocked_until FROM auth_rate_limits \
+                     WHERE bucket = ?1",
+                    [bucket],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .expect("one counter for the bucket");
+            assert_eq!(count, failures);
+            assert_eq!(
+                blocked_until,
+                Some(ma_accounts::add_seconds(&settled_at, 1).expect("one second later"))
+            );
+            let held = ma_accounts::add_seconds(&settled_at, 600).expect("held delay");
+            let updated = connection
+                .execute(
+                    "UPDATE auth_rate_limits SET blocked_until = ?1 WHERE bucket = ?2",
+                    [held.as_str(), bucket],
+                )
+                .expect("hold the delay");
+            assert_eq!(updated, 1);
         }
     }
 
@@ -1217,6 +1256,7 @@ mod tests {
             .await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
+        fixture.hold_first_delay("login_email", 5);
         let response = send(
             &fixture.app,
             request(
@@ -1256,6 +1296,7 @@ mod tests {
                 "attempt {index}"
             );
         }
+        fixture.hold_first_delay("login_ip", 50);
         let response = send(
             &fixture.app,
             request(
@@ -1290,6 +1331,7 @@ mod tests {
             .await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
+        fixture.hold_first_delay("login_email", 5);
         let response = send(
             &fixture.app,
             request(

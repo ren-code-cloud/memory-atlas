@@ -524,7 +524,6 @@ impl AccountsStore {
             ));
         }
         let now = canonical_timestamp(now)?;
-        let idle_deadline = add_seconds(&now, idle_lifetime_seconds)?;
         let transaction = self
             .connection_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -534,17 +533,22 @@ impl AccountsStore {
         if let Err(outcome) = evaluate(&row, &now) {
             return Ok(outcome);
         }
+        let effective_now = monotonic_session_now(&row, &now);
+        if let Err(outcome) = evaluate(&row, &effective_now) {
+            return Ok(outcome);
+        }
+        let idle_deadline = add_seconds(&effective_now, idle_lifetime_seconds)?;
         let idle_expires_at = earliest(&idle_deadline, &row.expires_at).to_owned();
         let updated = transaction.execute(
             "UPDATE user_sessions SET last_used_at = ?1, idle_expires_at = ?2 \
              WHERE session_id = ?3 AND token_hash = ?4 AND revoked_at IS NULL",
-            params![now, idle_expires_at, row.session_id, token_hash],
+            params![effective_now, idle_expires_at, row.session_id, token_hash],
         )?;
         if updated != 1 {
             return Ok(SessionResolution::ConcurrentChange);
         }
         transaction.commit()?;
-        row.last_used_at = now;
+        row.last_used_at = effective_now;
         row.idle_expires_at = idle_expires_at;
         Ok(SessionResolution::Resolved(row))
     }
@@ -574,7 +578,6 @@ impl AccountsStore {
             ));
         }
         let now = canonical_timestamp(now)?;
-        let idle_deadline = add_seconds(&now, idle_lifetime_seconds)?;
         let transaction = self
             .connection_mut()
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -590,13 +593,24 @@ impl AccountsStore {
                 _ => SessionRotation::Lost,
             });
         }
+        let effective_now = monotonic_session_now(&row, &now);
+        if let Err(outcome) = evaluate(&row, &effective_now) {
+            return Ok(match outcome {
+                SessionResolution::Revoked => SessionRotation::Revoked,
+                SessionResolution::Expired => SessionRotation::Expired,
+                SessionResolution::AccountUnavailable => SessionRotation::AccountUnavailable,
+                SessionResolution::UnsupportedContext => SessionRotation::UnsupportedContext,
+                _ => SessionRotation::Lost,
+            });
+        }
+        let idle_deadline = add_seconds(&effective_now, idle_lifetime_seconds)?;
         let idle_expires_at = earliest(&idle_deadline, &row.expires_at).to_owned();
         let updated = transaction.execute(
             "UPDATE user_sessions SET token_hash = ?1, last_used_at = ?2, idle_expires_at = ?3 \
              WHERE session_id = ?4 AND token_hash = ?5 AND revoked_at IS NULL",
             params![
                 new_hash,
-                now,
+                effective_now,
                 idle_expires_at,
                 row.session_id,
                 presented_hash
@@ -610,7 +624,7 @@ impl AccountsStore {
         let event = session_event(
             SESSION_REFRESH_EVENT,
             &audit_id,
-            &now,
+            &effective_now,
             &request_id,
             &row.session_id,
             Some(SessionAuditActor {
@@ -621,7 +635,7 @@ impl AccountsStore {
         )?;
         insert_session_audit(&transaction, &event).map_err(|_| AccountsError::AuditFailure)?;
         transaction.commit()?;
-        row.last_used_at = now;
+        row.last_used_at = effective_now;
         row.idle_expires_at = idle_expires_at;
         Ok(SessionRotation::Rotated(row))
     }
@@ -949,6 +963,15 @@ pub(crate) fn live_session(
         return Ok(None);
     }
     Ok(Some(row))
+}
+
+/// Clamps an update instant to be monotonic with respect to `created_at` and
+/// `last_used_at` so a small backward wall-clock step never violates
+/// `CHECK(last_used_at >= created_at AND last_used_at <= idle_expires_at)`.
+fn monotonic_session_now(row: &SessionRow, now: &str) -> String {
+    now.max(row.created_at.as_str())
+        .max(row.last_used_at.as_str())
+        .to_owned()
 }
 
 /// Classifies one stored session against the current instant.
@@ -1340,5 +1363,114 @@ mod tests {
                 .expect("resolve first"),
             SessionResolution::Resolved(_)
         ));
+    }
+
+    #[test]
+    fn backward_wall_clock_step_preserves_monotonicity_and_expiry() {
+        let (_root, mut store, verified) = seeded();
+        let _ = insert(&mut store, &verified, BASE, "clock");
+        let token = digest("clock");
+
+        // A 1-second backward wall-clock step before created_at must not fail
+        // SQLite's CHECK(last_used_at >= created_at AND last_used_at <= idle_expires_at).
+        let before_created = shift(BASE, -1);
+        let resolved = store
+            .resolve_session(&token, &before_created, IDLE)
+            .expect("backward step before created_at resolves");
+        match resolved {
+            SessionResolution::Resolved(row) => {
+                assert_eq!(row.last_used_at, BASE);
+                assert_eq!(row.idle_expires_at, shift(BASE, IDLE));
+            }
+            other => panic!("expected resolution, got {other:?}"),
+        }
+
+        // Advance last_used_at, then step the clock back by 1 second.
+        let forward = shift(BASE, 10);
+        assert!(matches!(
+            store
+                .resolve_session(&token, &forward, IDLE)
+                .expect("advance last_used_at"),
+            SessionResolution::Resolved(_)
+        ));
+        let behind_last_used = shift(BASE, 9);
+        match store
+            .resolve_session(&token, &behind_last_used, IDLE)
+            .expect("backward step before last_used_at resolves")
+        {
+            SessionResolution::Resolved(row) => {
+                assert_eq!(row.last_used_at, forward);
+                assert_eq!(row.idle_expires_at, shift(&forward, IDLE));
+            }
+            other => panic!("expected resolution, got {other:?}"),
+        }
+
+        // Rotation under a 1-second backward step also stays monotonic.
+        let rotated_token = digest("clock-rotated");
+        match store
+            .rotate_session(&token, &rotated_token, &behind_last_used, IDLE)
+            .expect("backward step rotation succeeds")
+        {
+            SessionRotation::Rotated(row) => {
+                assert_eq!(row.last_used_at, forward);
+                assert_eq!(row.idle_expires_at, shift(&forward, IDLE));
+            }
+            other => panic!("expected rotation, got {other:?}"),
+        }
+
+        // Immediate rotation of a brand-new session with a 1-second backward step
+        // before created_at also succeeds without violating SQLite CHECK constraints.
+        let _ = insert(&mut store, &verified, BASE, "clock-fresh");
+        match store
+            .rotate_session(
+                &digest("clock-fresh"),
+                &digest("clock-fresh-next"),
+                &before_created,
+                IDLE,
+            )
+            .expect("backward step rotation before created_at succeeds")
+        {
+            SessionRotation::Rotated(row) => {
+                assert_eq!(row.last_used_at, BASE);
+                assert_eq!(row.idle_expires_at, shift(BASE, IDLE));
+            }
+            other => panic!("expected rotation, got {other:?}"),
+        }
+
+        // Expiration checks still fail closed strictly against idle_expires_at and expires_at.
+        assert_eq!(
+            store
+                .resolve_session(&rotated_token, &shift(&forward, IDLE), IDLE)
+                .expect("idle expiry"),
+            SessionResolution::Expired
+        );
+        assert_eq!(
+            store
+                .rotate_session(
+                    &rotated_token,
+                    &digest("clock-after-expiry"),
+                    &shift(BASE, ABSOLUTE),
+                    IDLE,
+                )
+                .expect("absolute expiry"),
+            SessionRotation::Expired
+        );
+
+        // Even with a backward clock before created_at, an already-expired session
+        // (expires_at == created_at) still fails closed.
+        let expired_id = insert(&mut store, &verified, BASE, "clock-already-expired");
+        store
+            .connection_for_test()
+            .execute(
+                "UPDATE user_sessions SET expires_at = created_at, idle_expires_at = created_at, last_used_at = created_at WHERE session_id = ?1",
+                params![expired_id],
+            )
+            .expect("expire session at creation");
+        assert_eq!(
+            store
+                .resolve_session(&digest("clock-already-expired"), &before_created, IDLE)
+                .expect("expired session fails closed"),
+            SessionResolution::Expired
+        );
     }
 }

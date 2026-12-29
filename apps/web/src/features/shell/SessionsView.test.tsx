@@ -280,7 +280,7 @@ describe('SessionsView', () => {
     confirmRevocation();
 
     expect(await screen.findByText('Your session expired. Sign in again.')).toBeTruthy();
-    expect(screen.queryByText('Active sessions')).toBeNull();
+    expect(screen.queryByText('Your sessions')).toBeNull();
   });
 
   it('explains a 403 rejection with safe recovery', async () => {
@@ -466,7 +466,7 @@ describe('SessionsView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
 
     await waitFor(() => expect(meCalls().length).toBe(2));
-    expect(screen.getByRole('heading', { name: 'Active sessions' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Your sessions' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull();
     expect(await screen.findByText(/could not be refreshed/i)).toBeTruthy();
   });

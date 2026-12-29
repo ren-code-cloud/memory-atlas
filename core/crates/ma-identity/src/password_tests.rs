@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ma_accounts::{PasswordPolicy, UserRow, ACCOUNTS_DB_FILENAME, ARGON2_MEMORY_KIB};
 use rusqlite::{params, Connection};
 
-use crate::test_support::{EnvGuard, TestRoot, ENV_LOCK};
+use crate::test_support::TestRoot;
 use crate::{
     BootstrapRequest, DeploymentRoot, IdentityError, PasswordAuthority, PasswordExecutor,
     DEFAULT_DEPLOYMENT_AUDIENCE, DEPLOYMENT_AUDIENCE_ENV, DEPLOYMENT_ROOT_ENV,
@@ -87,41 +87,40 @@ fn raised_policy() -> PasswordPolicy {
 
 #[test]
 fn deployment_root_comes_from_process_configuration() {
-    // The process environment is shared by every test in this binary.
-    let _environment = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let configured = std::env::temp_dir().join("ma-03b-env-root");
-    {
-        let _guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, &configured.to_string_lossy());
-        let root = DeploymentRoot::from_environment().expect("configured root");
-        assert_eq!(root.path(), configured.as_path());
-    }
-    {
-        let _guard = EnvGuard::remove(DEPLOYMENT_ROOT_ENV);
-        assert_eq!(
-            DeploymentRoot::from_environment().unwrap_err(),
-            IdentityError::DeploymentRootUnavailable
-        );
-    }
-    {
-        let _guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, "relative/path");
-        assert_eq!(
-            DeploymentRoot::from_environment().unwrap_err(),
-            IdentityError::DeploymentRootInvalid
-        );
-    }
+    let configured_str = configured.to_string_lossy().into_owned();
+    let root = DeploymentRoot::from_lookup_for_test(|key| match key {
+        DEPLOYMENT_ROOT_ENV => Ok(configured_str.clone()),
+        _ => Err(std::env::VarError::NotPresent),
+    })
+    .expect("configured root");
+    assert_eq!(root.path(), configured.as_path());
+
+    assert_eq!(
+        DeploymentRoot::from_lookup_for_test(|_| Err(std::env::VarError::NotPresent)).unwrap_err(),
+        IdentityError::DeploymentRootUnavailable
+    );
+
+    assert_eq!(
+        DeploymentRoot::from_lookup_for_test(|key| match key {
+            DEPLOYMENT_ROOT_ENV => Ok("relative/path".to_owned()),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap_err(),
+        IdentityError::DeploymentRootInvalid
+    );
 }
 
 #[test]
 fn audience_defaults_when_absent() {
-    let _environment = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = TestRoot::create("audience-default");
-    let _root_guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, &root.path().to_string_lossy());
-    let _audience_guard = EnvGuard::remove(DEPLOYMENT_AUDIENCE_ENV);
-    let deployment = DeploymentRoot::from_environment().expect("configured deployment");
+    let root_str = root.path().to_string_lossy().into_owned();
+    let deployment = DeploymentRoot::from_lookup_for_test(|key| match key {
+        DEPLOYMENT_ROOT_ENV => Ok(root_str.clone()),
+        DEPLOYMENT_AUDIENCE_ENV => Err(std::env::VarError::NotPresent),
+        _ => Err(std::env::VarError::NotPresent),
+    })
+    .expect("configured deployment");
     assert_eq!(deployment.audience(), DEFAULT_DEPLOYMENT_AUDIENCE);
     assert_eq!(deployment.audience(), "memory-atlas");
 }
@@ -140,27 +139,25 @@ fn non_unicode_audience() -> std::ffi::OsString {
 
 #[test]
 fn non_unicode_audience_fails_closed() {
-    let _environment = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = TestRoot::create("audience-non-unicode");
-    let _root_guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, &root.path().to_string_lossy());
-    let _audience_guard = EnvGuard::set_os(DEPLOYMENT_AUDIENCE_ENV, non_unicode_audience());
+    let root_str = root.path().to_string_lossy().into_owned();
     // A present value that is not Unicode is invalid configuration. It never
     // falls back to the default.
     assert_eq!(
-        DeploymentRoot::from_environment().unwrap_err(),
+        DeploymentRoot::from_lookup_for_test(|key| match key {
+            DEPLOYMENT_ROOT_ENV => Ok(root_str.clone()),
+            DEPLOYMENT_AUDIENCE_ENV => Err(std::env::VarError::NotUnicode(non_unicode_audience())),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap_err(),
         IdentityError::InvalidAudience
     );
 }
 
 #[test]
 fn audience_configuration_is_validated_exactly() {
-    let _environment = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = TestRoot::create("audience-validation");
-    let _root_guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, &root.path().to_string_lossy());
+    let root_str = root.path().to_string_lossy().into_owned();
 
     let long = "a".repeat(129);
     for invalid in [
@@ -171,29 +168,32 @@ fn audience_configuration_is_validated_exactly() {
         "memory\natlas",
         long.as_str(),
     ] {
-        let _audience_guard = EnvGuard::set(DEPLOYMENT_AUDIENCE_ENV, invalid);
         assert_eq!(
-            DeploymentRoot::from_environment().unwrap_err(),
+            DeploymentRoot::from_lookup_for_test(|key| match key {
+                DEPLOYMENT_ROOT_ENV => Ok(root_str.clone()),
+                DEPLOYMENT_AUDIENCE_ENV => Ok(invalid.to_owned()),
+                _ => Err(std::env::VarError::NotPresent),
+            })
+            .unwrap_err(),
             IdentityError::InvalidAudience,
             "{invalid:?}"
         );
     }
 
     // A valid custom audience is preserved exactly, never normalized.
-    let _audience_guard = EnvGuard::set(DEPLOYMENT_AUDIENCE_ENV, "Custom-Service-2");
-    let deployment = DeploymentRoot::from_environment().expect("valid custom audience");
+    let deployment = DeploymentRoot::from_lookup_for_test(|key| match key {
+        DEPLOYMENT_ROOT_ENV => Ok(root_str.clone()),
+        DEPLOYMENT_AUDIENCE_ENV => Ok("Custom-Service-2".to_owned()),
+        _ => Err(std::env::VarError::NotPresent),
+    })
+    .expect("valid custom audience");
     assert_eq!(deployment.audience(), "Custom-Service-2");
 }
 
 #[test]
 fn deployment_association_predicate_requires_exact_path_and_audience() {
-    let _environment = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let root = TestRoot::create("deployment-association");
-    let _root_guard = EnvGuard::set(DEPLOYMENT_ROOT_ENV, &root.path().to_string_lossy());
-    let _audience_guard = EnvGuard::set(DEPLOYMENT_AUDIENCE_ENV, "memory-atlas");
-    let deployment = DeploymentRoot::from_environment().expect("configured deployment");
+    let deployment = DeploymentRoot::for_test_with_audience(root.path(), "memory-atlas");
     let authority = PasswordAuthority::initialize(&deployment).expect("authority");
 
     assert!(authority.is_configured_for(&deployment));

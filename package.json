@@ -76,6 +76,7 @@
     "test:delivery-capture": "tsx server/scripts/validate-delivery-capture.ts",
     "test:delivery-repl": "tsx server/scripts/validate-delivery-repl.ts",
     "test:frontend": "vitest run --config apps/web/vite.config.ts",
+    "test:e2e:personal": "node apps/web/e2e/personal-flow.mjs",
     "test:phase10": "tsx server/scripts/validate-phase10.ts",
     "test:native-plugin": "tsx server/scripts/validate-native-plugin.ts",
     "test:task-boundary": "tsx server/scripts/validate-task-boundary.ts",

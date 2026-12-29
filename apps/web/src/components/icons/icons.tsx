@@ -102,6 +102,16 @@ export function MoonIcon(props: IconProps) {
   );
 }
 
+export function EllipsisIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx={5} cy={12} r={1.7} fill="currentColor" stroke="none" />
+      <circle cx={12} cy={12} r={1.7} fill="currentColor" stroke="none" />
+      <circle cx={19} cy={12} r={1.7} fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function MenuIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -177,6 +187,25 @@ export function LogoutIcon(props: IconProps) {
       <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" />
       <path d="M10 8l-4 4 4 4" />
       <path d="M6 12h10" />
+    </svg>
+  );
+}
+
+export function InboxIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 13l2.2-7.2A2 2 0 0 1 7.1 4h9.8a2 2 0 0 1 1.9 1.8L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M3 13h5l2 3h4l2-3h5" />
+    </svg>
+  );
+}
+
+export function InfoCircleIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx={12} cy={12} r={9} />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
     </svg>
   );
 }
