@@ -1,8 +1,12 @@
-# Memory Atlas
+<p align="center">
+  <img src="apps/web/public/memory-atlas-brain.png" alt="Memory Atlas brain formed by connected memory nodes" width="128" />
+</p>
 
-**Created by Rey Jhon Capito**
+<h1 align="center">Memory Atlas</h1>
 
-Memory Atlas is a personal notebook for decisions you want to remember across AI chats. Write down what you chose and why. Later, find the note in your browser or ask your assistant to look it up before starting work.
+<p align="center">Created by <strong>Rey Jhon Capito</strong></p>
+
+Memory Atlas is a **second brain for your projects**. Keep track of what you decided, why you chose it and what you learned along the way. When you start a new chat, your connected AI assistant can look up those decisions so you can pick up where you left off.
 
 **You control what gets saved.** An assistant can suggest a draft. Only you can approve it and publish it to your collection.
 
@@ -10,7 +14,7 @@ Memory Atlas is a personal notebook for decisions you want to remember across AI
 
 ![Memory Atlas explorer showing a selected note and its connections](apps/web/public/Memory-Atlas-1.jpeg)
 
-*The graph shows how notes relate to one another. You can also browse a list or search by keyword.*
+*Explore your **knowledge graph**. Each dot is a memory, and each line connects related memories. You can also browse a list or search by keyword.*
 
 ## Your first memory
 
@@ -26,7 +30,7 @@ flowchart LR
 ~~~
 
 1. **Sign in.** Use the address and account provided by whoever set up Memory Atlas. Setting it up yourself? [Install locally](#install-locally) first.
-2. **Set up your notebook.** Open **Overview**. If you see **Create my repository**, select it once. A repository is where Memory Atlas keeps your notes.
+2. **Create your memory collection.** Open **Overview**. If you see **Create my repository**, select it once. A repository is where Memory Atlas keeps your notes.
 3. **Write the decision.** Open **Memories → New memory**. Try the example below. Leave the project blank and keep the other defaults.
 
    | Field | What to enter |
