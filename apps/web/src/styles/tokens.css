@@ -110,9 +110,9 @@
   --space-7: 48px;
 
   /* Radii — restrained */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
 
   /* Z-scale */
   --z-canvas: 0;
@@ -125,4 +125,10 @@
   --duration-fast: 150ms;
   --duration-medium: 240ms;
   --duration-slow: 420ms;
+}
+
+/* Shared square edge treatment includes legacy controls with literal radii
+   and dialogs mounted outside the shell. Graph markers use pseudo-elements. */
+body :where(button, input, textarea, select, kbd, code, pre, dialog, a, header, footer, aside, article, section, form, fieldset, nav, ul, li, div, span, label, p, details, summary) {
+  border-radius: 0 !important;
 }

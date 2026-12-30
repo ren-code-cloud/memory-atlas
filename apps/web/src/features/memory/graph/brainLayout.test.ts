@@ -173,6 +173,17 @@ describe('computeBrainLayout — invariants', () => {
     expect(minDist).toBeGreaterThan(minCenterDistance(nodeRadius(0), nodeRadius(0)) * 0.9);
   });
 
+  it('uses both hemispheres when a project only contains decisions', () => {
+    const items = Array.from({ length: 30 }, (_, i) => ({
+      id: 'decision-' + i, type: 'decision' as const, projectId: 'demo', degree: 0, connections: [],
+    }));
+    const layout = computeBrainLayout(items);
+    const points = [...layout.positions.values()];
+    expect(points.filter(([x]) => x < 0)).toHaveLength(15);
+    expect(points.every(isInsideBrain)).toBe(true);
+    expect(layout.metrics.overlappingPairs).toBe(0);
+  });
+
   it('respects the documented minimum-gap contract', () => {
     expect(minCenterDistance(nodeRadius(0), nodeRadius(0))).toBeCloseTo(
       nodeRadius(0) * 2 + MIN_SURFACE_GAP,

@@ -1,3 +1,5 @@
+import { MemoryLinks } from './MemoryLinks';
+import ui from './Library.module.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CloseIcon } from '@/components/icons/icons';
@@ -91,12 +93,36 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
   const updatePrefs = useCallback((patch: Partial<MemoriesDisplayPrefs>) => {
     setPrefs((previous) => ({ ...previous, ...patch }));
   }, []);
-  const view = prefs.view;
+  const compact = useIsCompactViewport();
+  const [reading, setReading] = useState(Boolean(initialMemoryId));
+  const view = reading && compact ? 'list' : prefs.view;
+  const inspecting = view === 'map' && reading && !!selectedId;
+  const [visitedMap, setVisitedMap] = useState(view === 'map');
+  const [trail, setTrail] = useState<Array<{ id: string; top: number }>>([]);
+  const reader = useRef<HTMLElement>(null);
+  const listSearch = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState('');
+  const switchView = (next: MemoriesDisplayPrefs['view']) => {
+    setReading(false);
+    if (next === 'map') setVisitedMap(true);
+    updatePrefs({ view: next });
+  };
+  const restoreTop = useRef(0);
+  const openMemory = useCallback((id: string) => {
+    setTrail([]);
+    restoreTop.current = 0;
+    setSelectedId(id);
+    setReading(true);
+  }, []);
+
+  const rows = useRef<HTMLDivElement>(null);
   const connectionsVisible = prefs.connectionsVisible;
 
   // The shell owns the header slot placement; this body owns what goes in it.
+  const [searchSlot, setSearchSlot] = useState<Element | null>(null);
   const [headerSlot, setHeaderSlot] = useState<Element | null>(null);
   useEffect(() => {
+    setSearchSlot(document.getElementById('memories-search'));
     setHeaderSlot(document.getElementById('memories-header-actions'));
   }, []);
   // Hide filter chips while search is focused so they never sit under its
@@ -109,12 +135,11 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
   const [approval, setApproval] = useState<ProposalView | null>(null);
   const [historyRevision, setHistoryRevision] = useState<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const compact = useIsCompactViewport();
-  useSearchFocusShortcut(searchInputRef);
+  useSearchFocusShortcut(!compact || view === 'map' ? searchInputRef : listSearch);
 
   useEffect(() => {
-    if (initialMemoryId) setSelectedId(initialMemoryId);
-  }, [initialMemoryId]);
+    if (initialMemoryId) openMemory(initialMemoryId);
+  }, [initialMemoryId, openMemory]);
 
   useEffect(() => {
     setHistoryRevision(null);
@@ -192,13 +217,14 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
           archivedAt: new Date().toISOString(),
         });
         setSelectedId(null);
+        setReading(false);
       }
     },
     [approval],
   );
 
   const disconnected = list.isError || graphQuery.isError;
-  const empty = list.data !== undefined && timeline.length === 0;
+  const empty = list.data !== undefined && timeline.length === 0 && !graph?.nodes.length;
 
   const activeFilterCount =
     (filters.projectId ? 1 : 0) + (scope ? 1 : 0) + (relationshipOrigin !== 'all' ? 1 : 0);
@@ -260,70 +286,149 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
       </div>
     ) : null;
 
-  const selectedRelationships = useMemo(() => {
-    if (!selectedId || !graph) return { confirmed: [], inferred: [] };
-    const confirmed: Array<{
-      id: string;
-      targetId: string;
-      targetTitle: string;
-      kind: string;
-      explanation?: string;
-    }> = [];
-    const inferred: Array<{
-      id: string;
-      targetId: string;
-      targetTitle: string;
-      kind: string;
-      confidence?: number;
-      explanation?: string;
-      signals?: string[];
-    }> = [];
-    for (const edge of graph.edges) {
-      const isSource = edge.source.memory.id === selectedId;
-      const isTarget = edge.target.memory.id === selectedId;
-      if (!isSource && !isTarget) continue;
-      const other = isSource ? edge.target.memory : edge.source.memory;
-      if ((edge.origin ?? 'confirmed') === 'inferred') {
-        inferred.push({
-          id: edge.id,
-          targetId: other.id,
-          targetTitle: other.title,
-          kind: edge.kind ?? 'related',
-          confidence: edge.confidence,
-          explanation: edge.explanation,
-          signals: edge.signals,
-        });
-      } else {
-        confirmed.push({
-          id: edge.id,
-          targetId: other.id,
-          targetTitle: other.title,
-          kind: edge.kind ?? 'related_to',
-          explanation: edge.explanation,
-        });
-      }
+  const catalog = useMemo(() => {
+    const items = new Map(timeline.map((memory) => [memory.id, memory]));
+    for (const node of graph?.nodes ?? []) {
+      if (!items.has(node.memory.id)) items.set(node.memory.id, node.memory);
     }
-    return { confirmed, inferred };
-  }, [graph, selectedId]);
+    return [...items.values()].sort((a, b) => b.date.localeCompare(a.date));
+  }, [timeline, graph]);
+  const visible = useMemo(() => {
+    const query = filter.trim().toLowerCase();
+    return catalog.filter((item) => item.title.toLowerCase().includes(query));
+  }, [catalog, filter]);
 
-  const workspace = (
-    <section
-      className={view === 'map' ? styles.workspacePanel : `${styles.panel} ${styles.detail}`}
-      aria-label="Memory workspace"
+  useEffect(() => {
+    if (!selectedId) return;
+    if ((view === 'list' || inspecting) && detail.data) {
+      reader.current?.focus({ preventScroll: true });
+      if (reader.current) reader.current.scrollTop = restoreTop.current;
+      restoreTop.current = 0;
+    }
+    const row = rows.current?.querySelector('[aria-current="true"]');
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedId, view, inspecting, !!detail.data]);
+
+  const browser = (
+    <section className={ui.index} aria-labelledby="memory-list-title">
+      <div className={ui.count}>
+        <h2 id="memory-list-title">All memories</h2>
+        <span role="status">
+          {filter ? visible.length + ' / ' : ''}
+          {catalog.length}
+          {graphQuery.data?.truncated ? '+' : ''}
+        </span>
+      </div>
+      <input
+        ref={listSearch}
+        type="search"
+        aria-label="Filter loaded memories"
+        placeholder="Filter memories…"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      />
+      {empty && <p>No memories yet.</p>}
+      {!empty && list.data && !visible.length && <p>No matching titles.</p>}
+      <div className={ui.rows} ref={rows}>
+        {visible.map((memory) => (
+          <div key={memory.id}>
+            <button
+              aria-current={selectedId === memory.id}
+              title={memory.title}
+              onClick={() => {
+                if (
+                  view === 'list' ||
+                  inspecting ||
+                  selectedId === memory.id ||
+                  !graph?.nodes.some((node) => node.memory.id === memory.id)
+                )
+                  openMemory(memory.id);
+                else setSelectedId(memory.id);
+              }}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M3 1h6l4 4v10H3zM9 1v5h4M5 9h6M5 12h4" />
+              </svg>
+              <span>{memory.title}</span>
+              <time dateTime={memory.date}>
+                {new Date(memory.date + 'T12:00:00').toLocaleDateString(undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                })}
+              </time>
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+  const searchBar = (
+    <div
+      onFocus={() => setSearchActive(true)}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+          setSearchActive(false);
+        }
+      }}
     >
+      <SearchExperience
+        query={searchText}
+        onQueryChange={setSearchText}
+        results={results}
+        isSearching={search.isFetching}
+        isError={search.isError}
+        onRetry={() => void search.refetch()}
+        hasQuery={searchEnabled}
+        inputRef={searchInputRef}
+        onSelectMemory={openMemory}
+        suggestions={timeline.slice(0, 4).map((memory) => memory.title)}
+      />
+    </div>
+  );
+  const workspace = (
+    <section ref={reader} tabIndex={-1} className={ui.reader} aria-label="Memory workspace">
       <div className={styles.panelHeader}>
-        <h2 className={styles.panelTitle}>Memory workspace</h2>
+        {trail.length > 0 ? (
+          <Button
+            variant="quiet"
+            onClick={() => {
+              const last = trail[trail.length - 1];
+              restoreTop.current = last.top;
+              setTrail(trail.slice(0, -1));
+              setSelectedId(last.id);
+            }}
+          >
+            ← Previous memory
+          </Button>
+        ) : (
+          <Button variant="quiet" onClick={() => switchView(inspecting ? 'list' : 'map')}>
+            {inspecting ? 'Open in Library' : '← Back to 3D view'}
+          </Button>
+        )}
         {selectedId && (
-          <Button variant="quiet" onClick={() => setSelectedId(null)}>
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setSelectedId(null);
+              setReading(false);
+              setTrail([]);
+              requestAnimationFrame(() => (listSearch.current ?? searchInputRef.current)?.focus());
+            }}
+          >
             Close
           </Button>
         )}
       </div>
-
       {selectedMemory === null && selectedId === null && (
-        <p className={styles.empty}>
-          Select a memory in the map, timeline or search results.
-        </p>
+        <p className={styles.empty}>Choose a memory from the library.</p>
       )}
 
       {selectedId !== null && detail.isLoading && (
@@ -340,56 +445,29 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
       {detail.data && (
         <>
           <div className={styles.stack}>
-            <h3 className={styles.panelTitle}>{detail.data.title}</h3>
+            <div className={ui.kicker}>
+              {detail.data.knowledgeType} ·{' '}
+              {new Date(detail.data.createdAt).toLocaleDateString(undefined, {
+                dateStyle: 'medium',
+              })}
+            </div>
+            <h2 className={ui.title}>{detail.data.title}</h2>
             <p className={styles.lede}>{detail.data.summary}</p>
             <div className={styles.tags}>
-              <span className={styles.tag}>{detail.data.knowledgeType}</span>
-              <span className={styles.tag}>{detail.data.importance}</span>
-              <span className={styles.tag}>{detail.data.scope}</span>
               {detail.data.tags.map((tag) => (
                 <span key={tag} className={styles.tag}>
                   {tag}
                 </span>
               ))}
             </div>
-            <dl className={styles.metaGrid}>
-              <div>
-                <dt>Provenance</dt>
-                <dd>{detail.data.origin}</dd>
-              </div>
-              <div>
-                <dt>Project</dt>
-                <dd>{detail.data.projectId ?? 'workspace'}</dd>
-              </div>
-              <div>
-                <dt>Revision</dt>
-                <dd>{detail.data.revision}</dd>
-              </div>
-              <div>
-                <dt>Created</dt>
-                <dd>{new Date(detail.data.createdAt).toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>Updated</dt>
-                <dd>{new Date(detail.data.updatedAt).toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>Relationships</dt>
-                <dd>{detail.data.relationships.length}</dd>
-              </div>
-            </dl>
             <div className={styles.actions}>
               <Button
-                variant="solid"
+                variant="ghost"
                 onClick={() => setForm({ mode: 'edit', detail: detail.data })}
               >
                 Edit
               </Button>
-              <Button
-                variant="ghost"
-                disabled={archive.isPending}
-                onClick={archiveSelected}
-              >
+              <Button variant="ghost" disabled={archive.isPending} onClick={archiveSelected}>
                 {archive.isPending ? 'Preparing archive…' : 'Archive'}
               </Button>
               <Button
@@ -406,106 +484,86 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
               </p>
             )}
             {fullDetails && (
-              <dl className={styles.metaGrid}>
-                <div>
-                  <dt>Memory id</dt>
-                  <dd className={styles.inlineCode}>{detail.data.id}</dd>
+              <>
+                <div className={styles.tags}>
+                  <span className={styles.tag}>{detail.data.knowledgeType}</span>
+                  <span className={styles.tag}>{detail.data.importance}</span>
+                  <span className={styles.tag}>{detail.data.scope}</span>
                 </div>
-                <div>
-                  <dt>Integrity</dt>
-                  <dd className={styles.inlineCode}>{detail.data.integrity}</dd>
-                </div>
-                <div>
-                  <dt>Feature ids</dt>
-                  <dd>{detail.data.featureIds.join(', ') || 'none'}</dd>
-                </div>
-                <div>
-                  <dt>Relationships</dt>
-                  <dd>
-                    {detail.data.relationships.length === 0
-                      ? 'none'
-                      : detail.data.relationships
-                          .map((relationship) => relationship.targetMemoryId)
-                          .join(', ')}
-                  </dd>
-                </div>
-              </dl>
+                <dl className={styles.metaGrid}>
+                  <div>
+                    <dt>Provenance</dt>
+                    <dd>{detail.data.origin}</dd>
+                  </div>
+                  <div>
+                    <dt>Project</dt>
+                    <dd>{detail.data.projectId ?? 'workspace'}</dd>
+                  </div>
+                  <div>
+                    <dt>Revision</dt>
+                    <dd>{detail.data.revision}</dd>
+                  </div>
+                  <div>
+                    <dt>Created</dt>
+                    <dd>{new Date(detail.data.createdAt).toLocaleString()}</dd>
+                  </div>
+                  <div>
+                    <dt>Updated</dt>
+                    <dd>{new Date(detail.data.updatedAt).toLocaleString()}</dd>
+                  </div>
+                  <div>
+                    <dt>Relationships</dt>
+                    <dd>{detail.data.relationships.length}</dd>
+                  </div>
+                </dl>
+
+                <dl className={styles.metaGrid}>
+                  <div>
+                    <dt>Memory id</dt>
+                    <dd className={styles.inlineCode}>{detail.data.id}</dd>
+                  </div>
+                  <div>
+                    <dt>Integrity</dt>
+                    <dd className={styles.inlineCode}>{detail.data.integrity}</dd>
+                  </div>
+                  <div>
+                    <dt>Feature ids</dt>
+                    <dd>{detail.data.featureIds.join(', ') || 'none'}</dd>
+                  </div>
+                  <div>
+                    <dt>Relationships</dt>
+                    <dd>
+                      {detail.data.relationships.length === 0
+                        ? 'none'
+                        : detail.data.relationships
+                            .map((relationship) => relationship.targetMemoryId)
+                            .join(', ')}
+                    </dd>
+                  </div>
+                </dl>
+              </>
             )}
-            <div className={styles.markdown} aria-label="Memory content">
-              <MarkdownView markdown={detail.data.content} />
-            </div>
+            {detail.data.content.trim() !== detail.data.summary.trim() && (
+              <div className={styles.markdown} aria-label="Memory content">
+                <MarkdownView markdown={detail.data.content} />
+              </div>
+            )}
           </div>
 
-          {(selectedRelationships.confirmed.length > 0 ||
-            selectedRelationships.inferred.length > 0) && (
-            <div className={styles.stack} aria-label="Discovered relationships">
-              {selectedRelationships.confirmed.length > 0 && (
-                <div className={styles.stack}>
-                  <p className={styles.fieldLabel}>
-                    Confirmed links ({selectedRelationships.confirmed.length})
-                  </p>
-                  <ul className={styles.list}>
-                    {selectedRelationships.confirmed.map((link) => (
-                      <li key={link.id}>
-                        <button
-                          type="button"
-                          className={styles.listItem}
-                          onClick={() => setSelectedId(link.targetId)}
-                        >
-                          <span className={styles.itemTitle}>
-                            <span>{link.targetTitle}</span>
-                            <span className={styles.tag}>confirmed · {link.kind}</span>
-                          </span>
-                          {link.explanation && (
-                            <span className={styles.snippet}>{link.explanation}</span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {selectedRelationships.inferred.length > 0 && (
-                <div className={styles.stack}>
-                  <p className={styles.fieldLabel}>
-                    Inferred links ({selectedRelationships.inferred.length})
-                  </p>
-                  <p className={styles.muted}>
-                    Derived read-only links from local embeddings and approved metadata. Canonical
-                    Markdown is never modified automatically.
-                  </p>
-                  <ul className={styles.list}>
-                    {selectedRelationships.inferred.map((link) => (
-                      <li key={link.id}>
-                        <button
-                          type="button"
-                          className={styles.listItem}
-                          onClick={() => setSelectedId(link.targetId)}
-                        >
-                          <span className={styles.itemTitle}>
-                            <span>{link.targetTitle}</span>
-                            <span className={styles.tag}>
-                              inferred · {link.kind}
-                              {link.confidence !== undefined
-                                ? ` · ${Math.round(link.confidence * 100)}%`
-                                : ''}
-                            </span>
-                          </span>
-                          {link.explanation && (
-                            <span className={styles.snippet}>{link.explanation}</span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+          {graph && selectedId && (
+            <MemoryLinks
+              key={`links-${selectedId}`}
+              graph={graph}
+              current={selectedId}
+              title={detail.data.title}
+              onOpen={(id) => {
+                setTrail([...trail, { id: selectedId, top: reader.current?.scrollTop ?? 0 }]);
+                setSelectedId(id);
+              }}
+            />
           )}
-
-          <div className={styles.stack}>
-            <p className={styles.fieldLabel}>Revision history</p>
+          <details key={`revisions-${selectedId}`} className={ui.revisions}>
+            <summary>Revision history</summary>
             <ul className={styles.history}>
               {Array.from({ length: detail.data.revision }, (_, index) => index + 1)
                 .reverse()
@@ -563,7 +621,7 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
                 )}
               </div>
             )}
-          </div>
+          </details>
         </>
       )}
     </section>
@@ -571,23 +629,44 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
 
   return (
     <>
+      {!compact && searchSlot && createPortal(searchBar, searchSlot)}
       {headerSlot &&
         createPortal(
           <div className={styles.memoriesHeaderActions}>
+            {!compact && (
+              <div className={ui.toggle} role="group" aria-label="Memory view">
+                <button aria-pressed={view === 'map'} onClick={() => switchView('map')}>
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10 1.5 18 6v8l-8 4.5L2 14V6zM2 6l8 4.5L18 6M10 10.5v8"/>
+                  </svg>
+                  3D view
+                </button>
+                <button aria-pressed={view === 'list'} onClick={() => switchView('list')}>
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                    <path d="M2 4h1m4 0h11M2 10h1m4 0h11M2 16h1m4 0h11"/>
+                  </svg>
+                  Library
+                </button>
+              </div>
+            )}
             <Button
-              variant="solid"
+              className={ui.create}
               aria-label="New memory"
+              title="New memory"
               onClick={() => setForm({ mode: 'create' })}
             >
-              New memory
+              <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M8 2v12M2 8h12"/></svg>
+              <span>New memory</span>
             </Button>
             <MemoriesMenu
-              prefs={prefs}
+              prefs={{ ...prefs, view }}
               activeFilterCount={activeFilterCount}
               projectId={projectId}
               scope={scope}
               relationshipOrigin={relationshipOrigin}
-              onPrefsChange={updatePrefs}
+              onPrefsChange={(patch) =>
+                patch.view ? switchView(patch.view) : updatePrefs(patch)
+              }
               onProjectChange={setProjectId}
               onScopeChange={setScope}
               onRelationshipOriginChange={setRelationshipOrigin}
@@ -595,124 +674,89 @@ function MemoriesBody({ initialMemoryId }: MemoriesViewProps) {
           </div>,
           headerSlot,
         )}
-      {view === 'map' ? (
-        <MemoryExplorerTemplate
-          header={null}
-          filters={searchActive ? null : filterChips}
-          brain={
-            <BrainVisualization
-              graph={graph}
-              isLoading={graphQuery.isLoading}
-              selectedId={selectedId}
-              highlightedIds={highlightedIds}
-              connectionsVisible={connectionsVisible}
-              onSelect={setSelectedId}
-              compact={compact}
-              enablePan
+      {visitedMap && (
+        <div hidden={view !== 'map'} className={ui.map}>
+          {view === 'map' && !compact && prefs.recentVisible && !inspecting && browser}
+          <div className={ui.stage}>
+            <MemoryExplorerTemplate
+              header={null}
+              filters={searchActive ? null : filterChips}
+              brain={
+                <BrainVisualization
+                  paused={view !== 'map'}
+                  graph={graph}
+                  isLoading={graphQuery.isLoading}
+                  selectedId={selectedId}
+                  highlightedIds={highlightedIds}
+                  connectionsVisible={connectionsVisible}
+                  onSelect={openMemory}
+                  compact={compact}
+                  enablePan
+                />
+              }
+              search={compact ? searchBar : null}
+              legend={
+                compact && prefs.legendVisible ? (
+                  <GraphLegend
+                    entries={legendEntries}
+                    totalMemories={graph?.nodes.length ?? 0}
+                    totalConnections={graph?.edges.length ?? 0}
+                  />
+                ) : null
+              }
+              controls={<BrainControls hasSelection={selectedId !== null} />}
+              timeline={
+                compact && prefs.recentVisible && timeline.length > 0 ? (
+                  <ActivityTimeline
+                    entries={timeline}
+                    selectedId={selectedId}
+                    onSelect={openMemory}
+                    orientation={compact ? 'horizontal' : 'vertical'}
+                  />
+                ) : null
+              }
+              details={null}
+              hint={
+                disconnected ? (
+                  <p>
+                    {describePersonalError(list.error ?? graphQuery.error)}{' '}
+                    <Button variant="quiet" onClick={() => void list.refetch()}>
+                      Retry
+                    </Button>
+                  </p>
+                ) : selectedId !== null || detail.isLoading || detail.isError ? null : empty ? (
+                  <p>No memories yet.</p>
+                ) : graphQuery.isFetching ? (
+                  <p>Refreshing the map…</p>
+                ) : null
+              }
             />
-          }
-          search={
-            <div
-              onFocus={() => setSearchActive(true)}
-              onBlur={(event) => {
-                const next = event.relatedTarget;
-                if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
-                  setSearchActive(false);
-                }
-              }}
-            >
-              <SearchExperience
-                query={searchText}
-                onQueryChange={setSearchText}
-                results={results}
-                isSearching={search.isFetching}
-                isError={search.isError}
-                onRetry={() => void search.refetch()}
-                hasQuery={searchEnabled}
-                inputRef={searchInputRef}
-                onSelectMemory={setSelectedId}
-                suggestions={timeline.slice(0, 4).map((memory) => memory.title)}
-              />
-            </div>
-          }
-          legend={
-            prefs.legendVisible ? (
-              <GraphLegend
-                entries={legendEntries}
-                totalMemories={graph?.nodes.length ?? 0}
-                totalConnections={graph?.edges.length ?? 0}
-              />
-            ) : null
-          }
-          controls={<BrainControls hasSelection={selectedId !== null} />}
-          timeline={
-            prefs.recentVisible && timeline.length > 0 ? (
-              <ActivityTimeline
-                entries={timeline}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                orientation={compact ? 'horizontal' : 'vertical'}
-              />
-            ) : null
-          }
-          details={
-            selectedId !== null || detail.isLoading || detail.isError ? workspace : null
-          }
-          hint={
-            disconnected ? (
-              <p>
-                {describePersonalError(list.error ?? graphQuery.error)}{' '}
-                <Button variant="quiet" onClick={() => void list.refetch()}>
-                  Retry
-                </Button>
-              </p>
-            ) : selectedId !== null || detail.isLoading || detail.isError ? null : empty ? (
-              <p>No memories yet. Use New memory to prepare the first one.</p>
-            ) : graphQuery.isFetching ? (
-              <p>Refreshing the map…</p>
-            ) : null
-          }
-        />
-      ) : (
-        <div className={styles.listView}>
+            {!compact && graph && graph.nodes.length > 0 && (
+              <div className={ui.foot}>
+                {prefs.legendVisible && (
+                  <div className={ui.legend}>
+                    <span>Selected</span>
+                    <span>Related</span>
+                    <span>Other</span>
+                  </div>
+                )}
+                <span>Drag to rotate · Scroll to zoom</span>
+              </div>
+            )}
+          </div>
+          {inspecting && workspace}
+        </div>
+      )}
+      {view === 'list' && (
+        <div className={ui.library}>
           {filterChips}
           {disconnected && (
             <p className={styles.error} role="alert">
               {describePersonalError(list.error ?? graphQuery.error)}
             </p>
           )}
-          <div className={styles.split}>
-            <section className={styles.panel} aria-labelledby="memory-list-title">
-              <div className={styles.panelHeader}>
-                <h2 id="memory-list-title" className={styles.panelTitle}>
-                  All memories
-                </h2>
-                <span className={styles.pill}>{timeline.length}</span>
-              </div>
-              {empty && <p className={styles.empty}>No memories yet.</p>}
-              <ul className={styles.list}>
-                {timeline.map((memory) => (
-                  <li key={memory.id}>
-                    <button
-                      type="button"
-                      className={styles.listItem}
-                      data-active={selectedId === memory.id}
-                      onClick={() => setSelectedId(memory.id)}
-                    >
-                      <span className={styles.itemTitle}>
-                        <span>{memory.title}</span>
-                        <span className={styles.tag}>{memory.type}</span>
-                      </span>
-                      <span className={styles.itemMeta}>
-                        <span>{memory.date}</span>
-                        {memory.projectId && <span>project {memory.projectId}</span>}
-                      </span>
-                      <span className={styles.snippet}>{memory.summary}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
+          <div className={ui.split} data-reading={!!selectedId}>
+            {browser}
             {workspace}
           </div>
         </div>

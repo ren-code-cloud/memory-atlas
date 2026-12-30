@@ -114,6 +114,27 @@ afterEach(() => {
 });
 
 describe('authenticated application shell', () => {
+  it('opens the chosen overview proposal without putting its token in the URL', async () => {
+    handler = (path) => {
+      if (path === '/api/auth/me') return jsonResponse(PRINCIPAL);
+      if (path === '/api/v1/repository') return jsonResponse({ status: 'ready' });
+      if (path === '/api/v1/agent-proposals') {
+        const items = ['First draft', 'Another draft'].map((title, i) => ({
+          token: 'demo-' + i, title, status: 'pending', createdAt: '2026-12-10T10:00:00Z',
+          projectId: 'demo', sourcePlatform: 'test', integrationId: 'test-id',
+          knowledgeType: 'decision', importance: 'medium', tags: [], summary: title, content: title,
+        }));
+        return jsonResponse({ pendingCount: items.length, items });
+      }
+      return jsonResponse({ items: [], integrity: true });
+    };
+    mountShell();
+    fireEvent.click(await screen.findByRole('button', { name: /Another draft/ }));
+    expect(await screen.findByRole('heading', { name: 'Another draft' })).toBeTruthy();
+    expect(window.location.hash).toBe('#/proposals');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('renders the overview for an authenticated principal with honest data', async () => {
     handler = (path) => {
       if (path === '/api/auth/me') return jsonResponse(PRINCIPAL);
@@ -193,7 +214,7 @@ describe('authenticated application shell', () => {
     expect(await screen.findByRole('heading', { name: 'Projects', level: 1 })).toBeTruthy();
     expect(
       await screen.findByRole('heading', {
-        name: 'Registered and historical projects',
+        name: 'Project list',
         level: 2,
       }),
     ).toBeTruthy();
@@ -354,6 +375,28 @@ describe('authenticated application shell', () => {
     expect(document.querySelector('[data-page-info="true"]')).toBeNull();
   });
 
+  it.each([true, false])('keeps search first when index integrity is %s', async (integrity) => {
+    handler = (path) => {
+      if (path === '/api/auth/me') return jsonResponse(PRINCIPAL);
+      if (path === '/api/v1/repository') return jsonResponse({ status: 'ready' });
+      if (path === '/api/v1/index') {
+        return jsonResponse({ installed: true, integrity, indexed: 1, documents: 1 });
+      }
+      return jsonResponse({ items: [], pendingCount: 0 });
+    };
+
+    mountShell();
+    fireEvent.click(await screen.findByRole('link', { name: 'Search' }));
+    await screen.findByText(integrity ? 'healthy' : 'inconsistent');
+    expect(screen.queryByRole('heading', { name: 'Results' })).toBeNull();
+    expect(screen.getByRole('form', { name: 'Search memories' })).toBeTruthy();
+    if (integrity) {
+      expect(screen.queryByRole('button', { name: 'Rebuild index' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    }
+    expect(screen.getByRole('button', { name: 'Rebuild index' })).toBeTruthy();
+  });
+
   it('keeps a single h1, no skipped heading levels, and PageInfo help on ready views', async () => {
     handler = (path) => {
       if (path === '/api/auth/me') return jsonResponse(PRINCIPAL);
@@ -415,14 +458,14 @@ describe('authenticated application shell', () => {
     await screen.findByRole('heading', { name: 'Overview', level: 1 });
 
     const destinations = [
-      { linkName: 'Overview', section: 'overview' as const, readyHeading: 'Personal repository' },
+      { linkName: 'Overview', section: 'overview' as const, readyHeading: 'Recent memories' },
       { linkName: 'Memories', section: 'memories' as const, readyHeading: 'All memories' },
       { linkName: 'Proposals', section: 'proposals' as const, readyHeading: 'Proposal queue' },
       { linkName: 'Search', section: 'search' as const, readyHeading: 'Keyword index' },
       {
         linkName: 'Projects',
         section: 'projects' as const,
-        readyHeading: 'Registered and historical projects',
+        readyHeading: 'Project list',
       },
       { linkName: 'Archive', section: 'archive' as const, readyHeading: 'Archived in this session' },
       { linkName: 'Account', section: 'account' as const, readyHeading: 'Identity' },

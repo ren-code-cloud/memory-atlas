@@ -134,6 +134,8 @@ export function MemoryNodes({
   }, [hoveredId]);
 
   const count = model.nodes.length;
+  const density = MathUtils.clamp(Math.sqrt(110 / count), 0.58, 1);
+  const projected = useMemo(() => new Vector3(), []);
 
   const indexById = useMemo(() => {
     const map = new Map<string, number>();
@@ -198,17 +200,16 @@ export function MemoryNodes({
           work.target.copy(palette.accent);
           break;
         case 'hovered':
-          work.target.copy(baseTint).lerp(COLOR_WHITE, 0.45);
+          work.target.copy(palette.accent).lerp(COLOR_WHITE, 0.12);
           break;
         case 'connected':
           work.target.copy(palette.accentConnected);
           break;
         case 'hoverLinked':
-          work.target.copy(baseTint).lerp(palette.accentConnected, 0.35);
+          work.target.copy(palette.accentConnected);
           break;
         case 'focused':
-          // Search matches keep their identity tint, lifted toward white.
-          work.target.copy(baseTint).lerp(COLOR_WHITE, 0.35);
+          work.target.copy(palette.accentConnected);
           break;
         case 'dimmed':
           // Melt toward the theme's dim tone but KEEP part of the identity —
@@ -223,7 +224,7 @@ export function MemoryNodes({
       work.colors[index].lerp(work.target, k);
       mesh.setColorAt(index, work.colors[index]);
 
-      const goal = node.radius * targetScale;
+      const goal = node.radius * targetScale * density;
       work.scales[index] = MathUtils.lerp(work.scales[index], goal, k);
       work.scaleVec.setScalar(work.scales[index]);
       work.positionVec.set(node.position[0], node.position[1], node.position[2]);
@@ -250,21 +251,13 @@ export function MemoryNodes({
         : 1 +
           Math.sin(clock.elapsedTime * Math.PI * 2 * VIZ_MOTION.ringPulsePeriod) *
             VIZ_MOTION.ringPulseAmplitude;
-      ring.scale.setScalar(pulse);
+      ring.scale.setScalar(pulse * density);
     }
   });
 
+  const ringId = hoveredId ?? selectedId;
   const selectedNode =
-    selectedId !== null ? model.nodes[indexById.get(selectedId) ?? -1] ?? null : null;
-
-  // Labels only where they earn their pixels: hovered, selected, search hits.
-  const labelIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (hoveredId !== null) ids.add(hoveredId);
-    if (selectedId !== null) ids.add(selectedId);
-    if (focusIds !== null) for (const id of focusIds) ids.add(id);
-    return [...ids].filter((id) => indexById.has(id));
-  }, [hoveredId, selectedId, focusIds, indexById]);
+    ringId !== null ? model.nodes[indexById.get(ringId) ?? -1] ?? null : null;
 
   if (count === 0) return null;
 
@@ -283,10 +276,13 @@ export function MemoryNodes({
         }}
         onPointerOut={() => onHover(null)}
         onClick={(event) => {
-          if (event.instanceId === undefined || event.instanceId === null) return;
+          if (event.delta > 4 || event.instanceId == null) return;
           event.stopPropagation();
           const id = model.nodes[event.instanceId]?.id;
-          if (id) onSelect(id);
+          if (id) {
+            onHover(null);
+            onSelect(id);
+          }
         }}
       />
 
@@ -294,27 +290,37 @@ export function MemoryNodes({
         <Billboard position={selectedNode.position}>
           <mesh ref={ringRef} raycast={() => null} material={ringMaterial}>
             <ringGeometry args={[selectedNode.radius * 1.85, selectedNode.radius * 2.1, 48]} />
+            <mesh raycast={() => null}>
+              <ringGeometry args={[selectedNode.radius * 1.4, selectedNode.radius * 2.7, 48]} />
+              <meshBasicMaterial color={palette.accent} transparent opacity={0.14} depthWrite={false} />
+            </mesh>
           </mesh>
         </Billboard>
       )}
 
-      {labelIds.map((id) => {
-        const node = model.nodes[indexById.get(id)!];
-        return (
-          <Html
-            key={id}
-            center
-            position={[
-              node.position[0],
-              node.position[1] + node.radius + 0.22,
-              node.position[2],
-            ]}
-            zIndexRange={[5, 0]}
-          >
-            <span className={styles.nodeLabel}>{node.title}</span>
-          </Html>
-        );
-      })}
+      {selectedNode && (
+        <Html
+          style={{ pointerEvents: 'none' }}
+          center
+          position={selectedNode.position}
+          calculatePosition={(object, camera, {width, height}) => {
+            object.getWorldPosition(projected).project(camera);
+            const x = (projected.x + 1) * width / 2;
+            const y = (1 - projected.y) * height / 2;
+            const inset = Math.min(152, width / 2);
+            return [
+              MathUtils.clamp(x, inset, width - inset),
+              MathUtils.clamp(y < 144 ? y + 90 : y - 90, 56, height - 56),
+            ];
+          }}
+          zIndexRange={[5, 0]}
+        >
+          <span className={styles.nodeLabel} data-hovered={selectedNode.id === hoveredId}>
+            <span>{selectedNode.title}</span>
+            <small>{selectedNode.type}</small>
+          </span>
+        </Html>
+      )}
     </group>
   );
 }

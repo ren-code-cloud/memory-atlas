@@ -157,6 +157,7 @@ pub(crate) const SUCCESS_RESULT: &str = "success";
 pub(crate) const BOOTSTRAP_EVENT: &str = "auth.bootstrap";
 /// Audit event type for a password credential parameter upgrade.
 pub(crate) const PASSWORD_UPGRADED_EVENT: &str = "auth.password.upgraded";
+pub(crate) const ACCOUNT_RECOVERED_EVENT: &str = "auth.account.recovered";
 /// Audit event type for a successful session issuance.
 pub(crate) const LOGIN_SUCCESS_EVENT: &str = "auth.login.success";
 /// Audit event type for a failed authentication attempt.
@@ -210,7 +211,7 @@ pub(crate) struct AuthenticationAuditContext<'a> {
 /// Target kind and actor requirement for one authentication event type.
 fn authentication_event_shape(event_type: &str) -> Option<(&'static str, bool)> {
     match event_type {
-        BOOTSTRAP_EVENT => Some((USER_TARGET_KIND, false)),
+        BOOTSTRAP_EVENT | ACCOUNT_RECOVERED_EVENT => Some((USER_TARGET_KIND, false)),
         PASSWORD_UPGRADED_EVENT => Some(("credential", false)),
         LOGIN_SUCCESS_EVENT => Some(("session", true)),
         LOGIN_FAILURE_EVENT => Some(("authentication", false)),

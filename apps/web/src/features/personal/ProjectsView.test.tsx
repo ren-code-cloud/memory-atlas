@@ -79,15 +79,52 @@ describe('ProjectsView (MA-DAILY-05)', () => {
       expect(screen.getByText('c:/work/alpha')).toBeTruthy();
     });
 
-    const input = screen.getByLabelText('Absolute workspace path');
+    expect(screen.queryByLabelText('Full folder path')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Link folder' }));
+    const input = screen.getByLabelText('Full folder path');
     fireEvent.change(input, { target: { value: 'C:\\Work\\Beta' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Bind workspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save folder' }));
 
     await waitFor(() => {
       expect(bindSpy).toHaveBeenCalledWith('proj-alpha', 'C:\\Work\\Beta');
       expect(screen.getByRole('alert')).toBeTruthy();
     });
   }, 15_000);
+
+  it('keeps configuration collapsed and prevents creating over an existing project', async () => {
+    const project = {
+      projectId: 'demo',
+      displayName: 'Demo',
+      description: '',
+      sharedScope: false,
+      registered: true,
+      workspacePaths: [],
+      memoryCount: 0,
+      createdAt: null,
+      updatedAt: null,
+    };
+    vi.spyOn(personalApi, 'projects').mockResolvedValue({
+      items: [project, { ...project, projectId: 'second', displayName: 'Second' }],
+    });
+    const save = vi.spyOn(personalApi, 'upsertProject').mockResolvedValue(project);
+    renderProjects();
+    const config = await screen.findByText('AI client configuration');
+    expect(config.closest('details')?.open).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Link folder' }));
+    fireEvent.change(screen.getByLabelText('Full folder path'), {
+      target: { value: '/example' },
+    });
+    fireEvent.change(screen.getByLabelText('Find a project'), { target: { value: 'second' } });
+    expect(screen.getByRole('heading', { name: 'Second' })).toBeTruthy();
+    expect(screen.queryByLabelText('Full folder path')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /New project/ }));
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+    fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'New' } });
+    fireEvent.change(screen.getByLabelText('Project ID'), { target: { value: 'demo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save project' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/already in use/);
+    expect(save).not.toHaveBeenCalled();
+  });
 
   it('registers a historical project with strict project isolation (sharedScope: false)', async () => {
     vi.spyOn(personalApi, 'projects').mockResolvedValue({

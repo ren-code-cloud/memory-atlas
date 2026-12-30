@@ -5,10 +5,10 @@ import styles from './personal.module.css';
 
 const COPY = {
   not_provisioned:
-    'No personal repository exists yet. Create it explicitly. Nothing is provisioned automatically.',
-  provisioning: 'The personal repository is being created. Check again when it completes.',
+    'Create a repository to store your memories on this machine.',
+  provisioning: 'Creating your repository…',
   provisioning_failed:
-    'The last provisioning attempt failed. The existing state is preserved. Retry only if you want to.',
+    'Could not create the repository. Your existing data is unchanged.',
   ready: 'Your personal repository is open and ready.',
 } as const;
 

@@ -8,12 +8,16 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 
 const ROOT = resolve(process.cwd());
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const EVIDENCE = join(ROOT, 'docs', 'reports', 'MA-DAILY', 'e2e-evidence');
+const EVIDENCE = resolve(
+  process.env.E2E_EVIDENCE_DIR ??
+    join(ROOT, 'docs', 'reports', 'MA-DAILY', 'e2e-evidence'),
+);
 const BIN =
   process.env.MA_AUTH_BIN ??
   '/home/async_dev/.cache/memory-atlas/cargo-target/debug/ma-auth';
@@ -37,6 +41,7 @@ const pidFile = `/tmp/ma-daily-e2e-${process.pid}.pid`;
 
 const children = [];
 let browser;
+let ownsPorts = false;
 
 const watchdog = setTimeout(() => {
   process.stderr.write('DAILY E2E FAIL watchdog timeout\n');
@@ -58,6 +63,17 @@ function start(name, command, args, options = {}) {
   child.stderr.on('data', () => {});
   children.push({ name, child });
   return child;
+}
+
+function portInUse(port) {
+  return new Promise((done) => {
+    const socket = connect({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      done(true);
+    });
+    socket.once('error', () => done(false));
+  });
 }
 
 function stopBackend() {
@@ -99,6 +115,11 @@ async function mcpCall(token, toolName, args) {
 }
 
 async function main() {
+  for (const port of [BACKEND_PORT, FRONTEND_PORT]) {
+    if (await portInUse(port)) throw new Error(`port ${port} is already in use`);
+  }
+  ownsPorts = true;
+
   mkdirSync(tempRoot, { recursive: true });
   mkdirSync(EVIDENCE, { recursive: true });
 
@@ -299,22 +320,51 @@ async function main() {
     await sleep(600);
   };
 
+  const clickButton = async (text, scope = 'body', selector = 'button') => {
+    await page.waitForFunction(
+      (query, wanted) =>
+        [...document.querySelectorAll(query)].some((b) => b.textContent?.includes(wanted)),
+      { timeout: 15000 },
+      `${scope} ${selector}`,
+      text,
+    );
+    await page.evaluate(
+      (query, wanted) => {
+        [...document.querySelectorAll(query)].find((b) => b.textContent?.includes(wanted)).click();
+      },
+      `${scope} ${selector}`,
+      text,
+    );
+  };
+
   // 5a. MA-DAILY-05 Projects UI
   await clickSidebar('Projects');
-  await page.waitForSelector('input[placeholder="e.g. memory-atlas-core"]', { timeout: 15000 });
-  await page.type('input[placeholder="e.g. memory-atlas-core"]', 'proj-alpha');
-  await page.type('input[placeholder="e.g. Memory Atlas Core"]', 'Alpha Engine');
-  await page.evaluate(() => {
-    const btn = [...document.querySelectorAll('button[type="submit"]')].find((b) =>
-      b.textContent?.includes('Save project'),
-    );
-    if (!btn) throw new Error('Save project button not found');
-    btn.click();
-  });
+  await clickButton('New project');
+  await page.waitForSelector('::-p-aria([name="Project name"][role="textbox"])', { timeout: 15000 });
+  await page.type('::-p-aria([name="Project name"][role="textbox"])', 'Alpha Engine');
+  await page.type('::-p-aria([name="Project ID"][role="textbox"])', 'proj-alpha');
+  await clickButton('Save project', 'form');
+  await clickButton(
+    'AI client configuration',
+    'article[aria-label="Selected project details"]',
+    'summary',
+  );
   await page.waitForFunction(
-    () => document.body.innerText.includes('Alpha Engine') && document.body.innerText.includes('proj-alpha'),
+    () => {
+      const details = document.querySelector('article[aria-label="Selected project details"]');
+      return (
+        details?.querySelector('h2')?.textContent === 'Alpha Engine' &&
+        details.querySelector('details[open] code')?.textContent === 'proj-alpha'
+      );
+    },
     { timeout: 15000 },
   );
+  const savedProject = (await ownerFetch('/api/v1/projects')).data?.items?.find(
+    (item) => item.projectId === 'proj-alpha',
+  );
+  if (savedProject?.displayName !== 'Alpha Engine' || !savedProject.registered) {
+    throw new Error(`project was not saved: ${JSON.stringify(savedProject)}`);
+  }
   await page.screenshot({ path: join(EVIDENCE, '02-projects.png'), fullPage: true });
 
   // 5b. MA-DAILY-03 Proposal Inbox UI: review, adopt, approve, publish!
@@ -322,7 +372,10 @@ async function main() {
   await page.waitForFunction(
     () =>
       document.body.innerText.includes('WAL recovery decision from OpenCode') &&
-      /opencode/i.test(document.body.innerText),
+      // The title also contains the client's name, so read the source label itself.
+      [...document.querySelectorAll('[aria-label="Selected proposal detail"] summary span')].some(
+        (label) => label.textContent === 'opencode',
+      ),
     { timeout: 15000 },
   );
   await page.screenshot({ path: join(EVIDENCE, '03-proposals-inbox.png'), fullPage: true });
@@ -431,34 +484,31 @@ async function main() {
 
   // Verify Memories view shows Inferred links + clicking navigates!
   await clickSidebar('Memories');
-  await page.waitForFunction(
-    () =>
-      [...document.querySelectorAll('button')].some((b) =>
-        b.textContent?.includes('WAL recovery decision from OpenCode'),
-      ),
-    { timeout: 15000 },
+  await clickButton('Library', '[aria-label="Memory view"]');
+  await clickButton(
+    'WAL recovery decision from OpenCode',
+    'section[aria-labelledby="memory-list-title"]',
   );
-  await page.evaluate(() => {
-    const btn = [...document.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('WAL recovery decision from OpenCode'),
-    );
-    if (!btn) throw new Error('memory selection button not found in MemoriesView');
-    btn.click();
-  });
+  const inferred = '[aria-label="Discovered relationships"] section[data-inferred="true"]';
   await page.waitForFunction(
-    () => /inferred links/i.test(document.body.innerText),
+    (section) => document.querySelector(`${section} h3`)?.textContent === 'Inferred links (1)',
     { timeout: 15000 },
+    inferred,
   );
   await page.screenshot({ path: join(EVIDENCE, '04-memories-inferred-links.png'), fullPage: true });
 
-  // Click the inferred link button to navigate to the second memory!
-  await page.evaluate(() => {
-    const btn = [...document.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('Bounded FTS5 worker solution') && b.textContent?.includes('inferred'),
-    );
-    if (!btn) throw new Error('inferred link navigation button not found');
-    btn.click();
-  });
+  // The link first opens a preview that explains itself, then navigates on request.
+  await clickButton('Bounded FTS5 worker solution', inferred);
+  await page.waitForFunction(
+    (section, explanation) => {
+      const text = document.querySelector(section)?.textContent ?? '';
+      return text.includes('Suggested connection · Unverified') && text.includes(explanation);
+    },
+    { timeout: 15000 },
+    inferred,
+    inferredEdges[0].explanation,
+  );
+  await clickButton('Open memory', inferred);
   await page.waitForFunction(
     () => document.body.innerText.includes('Second memory in proj-alpha with shared sqlite/fts5/recovery tags'),
     { timeout: 15000 },
@@ -522,7 +572,7 @@ try {
     }
   }
   await sleep(800);
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && ownsPorts) {
     spawnSync(
       'powershell',
       [

@@ -360,6 +360,66 @@ impl std::fmt::Debug for AccountsStore {
 }
 
 impl AccountsStore {
+    /// Offline operator recovery. Consumes the exclusively locked store.
+    pub fn recover_personal_account(
+        mut self,
+        email: &EmailIdentifier,
+        password: &str,
+    ) -> Result<(), AccountsError> {
+        let policy = PasswordPolicy::approved();
+        let credential = policy.hash(password).map_err(|_| {
+            AccountsError::InvalidInput("password rejected by creation policy".into())
+        })?;
+        let tx = self.conn.transaction()?;
+        let user: Option<String> = tx
+            .query_row(
+                "SELECT user_id FROM users WHERE status='active' AND (SELECT count(*) FROM users)=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let user = user.ok_or_else(|| {
+            AccountsError::InvalidInput("recovery requires exactly one user who is active".into())
+        })?;
+        let now = now_rfc3339();
+        let event = authentication_event(
+            crate::audit::ACCOUNT_RECOVERED_EVENT,
+            AuthenticationAuditContext {
+                audit_id: &new_uuid7(),
+                occurred_at: &now,
+                request_id: &format!("account-recovery:{}", new_uuid7()),
+                target_kind: "user",
+                target_id: &user,
+                reason: "offline-recovery",
+                actor_user_id: None,
+                actor_principal_id: None,
+            },
+        )?;
+        tx.execute(
+            "UPDATE users SET email=?1, updated_at=?2 WHERE user_id=?3",
+            params![email.as_str(), now, user],
+        )?;
+        if tx.execute(
+            "UPDATE user_credentials SET secret_material=?1
+             WHERE user_id=?2 AND kind='password' AND revoked_at IS NULL",
+            params![credential.as_stored(), user],
+        )? != 1
+        {
+            return Err(AccountsError::CredentialChanged);
+        }
+        tx.execute(
+            "UPDATE user_sessions SET revoked_at=?1 WHERE user_id=?2 AND revoked_at IS NULL",
+            params![now, user],
+        )?;
+        tx.execute(
+            "UPDATE password_reset_tokens SET consumed_at=?1 WHERE user_id=?2 AND consumed_at IS NULL",
+            params![now, user],
+        )?;
+        insert_authentication_audit(&tx, &event).map_err(|_| AccountsError::AuditFailure)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Creates a new accounts database at an explicitly chosen data root.
     ///
     /// Refuses when `accounts.sqlite3` already exists. An existing store

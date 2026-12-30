@@ -4,6 +4,7 @@
 //!
 //! - `init`: protected local first-account initialization. Refuses a
 //!   nonempty deployment root and reads the password from stdin.
+//! - `recover`: offline single-user recovery after a verified backup.
 //! - `serve`: the standalone HTTP runtime with the authentication surface,
 //!   public health/readiness, the personal repository service and graceful
 //!   shutdown.
@@ -32,6 +33,11 @@ struct Arguments {
 }
 
 enum Command {
+    Recover {
+        data_root: String,
+        email: String,
+        out: String,
+    },
     Init {
         data_root: String,
         full_name: String,
@@ -86,6 +92,26 @@ async fn main() {
 async fn run() -> Result<(), Box<dyn Error>> {
     let arguments = parse_arguments(std::env::args().skip(1))?;
     match arguments.command {
+        Command::Recover {
+            data_root,
+            email,
+            out,
+        } => {
+            let email = EmailIdentifier::parse(&email)?;
+            let password = read_password()?;
+            let root = std::path::Path::new(&data_root);
+            let backup = std::path::Path::new(&out);
+            // Hold the accounts writer lock across both the snapshot and change.
+            let store = AccountsStore::open(root)?;
+            let receipt = ma_server::backup::create_backup(root, backup, None)?;
+            let verified = ma_server::backup::verify_backup(backup)?;
+            if !verified.passed || verified.manifest_sha256 != receipt.manifest_sha256 {
+                return Err("backup verification failed".into());
+            }
+            println!("Verified backup: {out}");
+            store.recover_personal_account(&email, &password)?;
+            println!("Account recovered. Sign in again.");
+        }
         Command::Init {
             data_root,
             full_name,
@@ -235,9 +261,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
 }
 
 fn parse_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Arguments, String> {
-    let subcommand = arguments
-        .next()
-        .ok_or("missing subcommand: init, serve, backup, verify-backup, restore or integration")?;
+    let subcommand = arguments.next().ok_or(
+        "missing subcommand: init, recover, serve, backup, verify-backup, restore or integration",
+    )?;
     let mut values: Vec<String> = arguments.collect();
     let secure_occurrences = values.iter().filter(|value| *value == "--secure").count();
     if secure_occurrences > 1 {
@@ -267,6 +293,16 @@ fn parse_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Argume
     };
 
     let command = match subcommand.as_str() {
+        "recover" => {
+            if secure_flag {
+                return Err("--secure is only valid for serve".to_owned());
+            }
+            Command::Recover {
+                data_root: take("--data-root").ok_or("--data-root is required")?,
+                email: take("--email").ok_or("--email is required")?,
+                out: take("--out").ok_or("--out is required for the backup")?,
+            }
+        }
         "init" => {
             if secure_flag {
                 return Err("--secure is only valid for serve".to_owned());
