@@ -103,6 +103,18 @@ export function computeBrainLayout(items: LayoutNodeInput[]): BrainLayoutResult 
     // Deterministic member order (stable across runs for any dataset).
     members.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
+    // A single group has no competing clusters. Use the full silhouette
+    // instead of packing a filtered project into one small off-center patch.
+    if (byRegion.size === 1 && members.every(item => item.projectId === members[0].projectId)) {
+      members.forEach((item, index) => {
+        const rng = mulberry32(hashString('whole:' + item.id));
+        const point = sampleBrainPoint(rng) ?? fallbackCenter(region, index);
+        point[0] = Math.abs(point[0]) * (index % 2 === 0 ? -1 : 1);
+        positions.set(item.id, point);
+      });
+      continue;
+    }
+
     // Project sub-clusters inside the region (all known relationships are
     // intra-project, so this keeps real edges short without inventing any).
     const clusters = new Map<string, LayoutNodeInput[]>();

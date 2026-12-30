@@ -11,12 +11,16 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 
 const ROOT = resolve(process.cwd());
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const EVIDENCE = join(ROOT, 'docs', 'implementation', 'mvp-02c-evidence');
+const EVIDENCE = resolve(
+  process.env.E2E_EVIDENCE_DIR ??
+    join(ROOT, 'docs', 'implementation', 'mvp-02c-evidence'),
+);
 const BIN =
   process.env.MA_AUTH_BIN ??
   '/home/async_dev/.cache/memory-atlas/cargo-target/debug/ma-auth';
@@ -55,6 +59,7 @@ let exits = 0;
 let currentStep = 'startup';
 let currentSubStep = '';
 let teardownPromise = null;
+let ownsPorts = false;
 
 function wsl(script) {
   // Not `--`: that form expands $child and $pid to nothing before bash runs, which
@@ -139,7 +144,7 @@ async function teardown({ removeServeLog = true } = {}) {
       }
     }
     await sleep(1000);
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' && ownsPorts) {
       // The shell child can exit while its grandchild keeps the port. Own the
       // port, not the process tree.
       spawnSync(
@@ -204,11 +209,22 @@ function start(name, command, args, options = {}) {
   return child;
 }
 
-function startBackend() {
+function portInUse(port) {
+  return new Promise((done) => {
+    const socket = connect({ host: '127.0.0.1', port });
+    socket.once('connect', () => {
+      socket.destroy();
+      done(true);
+    });
+    socket.once('error', () => done(false));
+  });
+}
+
+function startBackend(dataRoot = wslRoot) {
   const aiBaseUrl = process.env.AI_BASE_URL ?? '';
   const aiToken = process.env.AI_INTERNAL_TOKEN ?? '';
   const aiEnv = aiBaseUrl ? `AI_BASE_URL='${aiBaseUrl}' AI_INTERNAL_TOKEN='${aiToken}' ` : '';
-  const script = `${aiEnv}'${BIN}' serve --data-root '${wslRoot}' --bind 127.0.0.1:${BACKEND_PORT} --origin ${ORIGIN} >'${serveLogFile}' 2>&1 & child=$!; echo $child > '${pidFile}'; wait $child`;
+  const script = `${aiEnv}'${BIN}' serve --data-root '${dataRoot}' --bind 127.0.0.1:${BACKEND_PORT} --origin ${ORIGIN} >'${serveLogFile}' 2>&1 & child=$!; echo $child > '${pidFile}'; wait $child`;
   return start('backend', 'wsl.exe', [
     '-d',
     'Ubuntu-24.04',
@@ -235,6 +251,21 @@ async function waitFor(label, check, timeoutMs = 60000) {
 async function reachable(url) {
   const response = await fetch(url);
   return response.ok;
+}
+
+/** The process that owns the backend port right now, or null when none does. */
+function backendListener() {
+  const found = wsl(
+    `ss -ltnpH 'sport = :${BACKEND_PORT}' | grep -o 'pid=[0-9]*' | head -n 1 | cut -d= -f2`,
+  );
+  if (found.status !== 0) throw new Error(`listener check failed: ${found.stderr}`);
+  const pid = found.stdout.trim();
+  if (!pid) return null;
+  const recorded = wsl(`cat '${pidFile}'`).stdout.trim();
+  if (pid !== recorded) throw new Error(`port owned by ${pid}, not by ${recorded}`);
+  const details = wsl(`ps -o lstart= -p ${pid}; tr '\\0' ' ' < /proc/${pid}/cmdline`);
+  const [startedAt, command] = details.stdout.trim().split('\n');
+  return { pid, startedAt: startedAt.trim(), command: command.trim() };
 }
 
 const results = [];
@@ -282,6 +313,58 @@ async function clickText(page, selector, text, within = null) {
     }
     await sleep(200);
   }
+}
+
+const MEMORY_LIST = 'section[aria-labelledby="memory-list-title"]';
+const WORKSPACE = 'section[aria-label="Memory workspace"]';
+
+/** The memory count shown above the list. */
+async function waitListCount(page, count) {
+  await page.waitForFunction(
+    (list, wanted) =>
+      document.querySelector(`${list} [role="status"]`)?.textContent?.trim() === wanted,
+    { polling: 100, timeout: 30000 },
+    MEMORY_LIST,
+    String(count),
+  );
+}
+
+async function waitView(page, label) {
+  await page.waitForFunction(
+    (wanted) =>
+      document
+        .querySelector('[aria-label="Memory view"] button[aria-pressed="true"]')
+        ?.textContent?.includes(wanted) === true,
+    { polling: 100, timeout: 10000 },
+    label,
+  );
+}
+
+async function showView(page, label) {
+  await clickText(page, 'button', label, '[aria-label="Memory view"]');
+  await waitView(page, label);
+}
+
+/** Opens a memory in the library and reads back what the interface shows. */
+async function readPublished(page, title) {
+  await clickText(page, 'a', 'Memories');
+  await showView(page, 'Library');
+  await clickText(page, 'button', title, MEMORY_LIST);
+  await clickText(page, 'button', 'Full details', WORKSPACE);
+  return page.evaluate((workspace) => {
+    const root = document.querySelector(workspace);
+    const field = (label) =>
+      [...root.querySelectorAll('dt')].find((term) => term.textContent === label)
+        ?.nextElementSibling?.textContent ?? null;
+    return {
+      title: root.querySelector('h2')?.textContent ?? null,
+      id: field('Memory id'),
+      revision: field('Revision'),
+      integrity: field('Integrity'),
+      updated: field('Updated'),
+      content: root.querySelector('[aria-label="Memory content"]')?.textContent ?? null,
+    };
+  }, WORKSPACE);
 }
 
 /** Opens the header Memories menu (view switch now lives there) if closed. */
@@ -421,6 +504,11 @@ async function main() {
   } else {
     mkdirSync(tempRoot, { recursive: true });
   }
+
+  for (const port of [BACKEND_PORT, FRONTEND_PORT]) {
+    if (await portInUse(port)) throw new Error(`port ${port} is already in use`);
+  }
+  ownsPorts = true;
 
   currentSubStep = 'ma-auth-init';
   const initStart = Date.now();
@@ -586,7 +674,9 @@ async function main() {
   await step(page, 'approve-and-publish', async () => {
     await approval(page, 'approve', 1);
     // Single-node graph state after the first published memory.
-    await waitText(page, '1 memories');
+    await waitListCount(page, 1);
+    // The map hint appears only when the graph has at least one node.
+    await waitText(page, 'Drag to rotate');
   });
 
   await step(page, 'search', async () => {
@@ -621,9 +711,9 @@ async function main() {
 
   await step(page, 'edit-memory', async () => {
     await clickText(page, 'a', 'Memories');
-    await sleep(500);
-    await clickText(page, 'button', 'E2E memory');
-    await waitText(page, 'Revision');
+    await showView(page, 'Library');
+    await clickText(page, 'button', 'E2E memory', MEMORY_LIST);
+    await waitText(page, 'Revision history');
     await clickText(page, 'button', 'Edit');
     await fill(
       page,
@@ -635,6 +725,7 @@ async function main() {
   });
 
   await step(page, 'history', async () => {
+    await clickText(page, 'summary', 'Revision history', WORKSPACE);
     await clickText(page, 'button', 'Revision 1');
     await waitText(page, 'uniquekeyword');
   });
@@ -672,30 +763,55 @@ async function main() {
     await login(page);
   });
 
+  const restart = {};
+
   await step(page, 'server-restart-persistence', async () => {
-    const pidBefore = wsl(`cat '${pidFile}'`).stdout.trim();
-    if (!/^\d+$/.test(pidBefore)) throw new Error(`no backend pid recorded: ${pidBefore}`);
+    const before = await readPublished(page, 'E2E memory');
+    if (before.revision !== '4' || !before.content?.includes('replacementtoken')) {
+      throw new Error(`unexpected memory before the restart: ${JSON.stringify(before)}`);
+    }
+    if (!before.id || !before.integrity) throw new Error('memory identity is not shown');
+    const first = backendListener();
+    if (!first) throw new Error('no backend owns the port before the stop');
+
     stopBackend();
-    if (wsl(`kill -0 ${pidBefore}`).status === 0) throw new Error('backend survived the stop');
+    const survivor = wsl(`kill -0 ${first.pid}`).status === 0;
+    if (survivor) throw new Error('backend survived the stop');
+    if (backendListener()) throw new Error('the backend port is still owned after the stop');
     if (await reachable(`http://127.0.0.1:${BACKEND_PORT}/health`).catch(() => false)) {
       throw new Error('backend still answers after the stop');
     }
+    // The browser's own route must be down too, so no other server can answer it.
+    const downStatus = (await fetch(`${ORIGIN}/api/v1/memories`)).status;
+    if (downStatus < 500) throw new Error(`the app route still answers: ${downStatus}`);
+
     startBackend();
     await waitFor('backend restart', () =>
       reachable(`http://127.0.0.1:${BACKEND_PORT}/health`),
     );
-    const pidAfter = wsl(`cat '${pidFile}'`).stdout.trim();
-    if (!/^\d+$/.test(pidAfter) || pidAfter === pidBefore) {
-      throw new Error(`backend was not replaced: ${pidBefore} -> ${pidAfter}`);
+    const second = backendListener();
+    if (!second || second.pid === first.pid) {
+      throw new Error(`backend was not replaced: ${first.pid} -> ${second?.pid}`);
     }
-    process.stdout.write(`  restart: pid ${pidBefore} -> ${pidAfter}\n`);
+    if (second.command !== first.command) {
+      throw new Error(`the new server runs differently: ${second.command}`);
+    }
+    process.stdout.write(
+      `  restart: pid ${first.pid} (${first.startedAt}) -> ${second.pid} (${second.startedAt}), app route while down: ${downStatus}\n`,
+    );
     await page.reload({ waitUntil: 'domcontentloaded' });
     await sleep(800);
     if (await page.$('input[name=email]')) {
       await login(page);
     }
-    await clickText(page, 'a', 'Memories');
-    await waitText(page, 'E2E memory');
+    const after = await readPublished(page, 'E2E memory');
+    if (JSON.stringify(after) !== JSON.stringify(before)) {
+      throw new Error(
+        `memory changed across the restart: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`,
+      );
+    }
+    process.stdout.write(`  restart: same memory ${after.id} revision ${after.revision}\n`);
+    Object.assign(restart, { first, second, downStatus, before, after });
   });
 
   await step(page, 'reject-flow', async () => {
@@ -850,6 +966,9 @@ async function main() {
     const heapBefore = (await page.metrics()).JSHeapUsedSize;
     step15Timings.gcBeforeMs = Date.now() - gcBeforeStart;
 
+    await clickText(page, 'a', 'Memories');
+    await showView(page, '3D view');
+
     currentSubStep = 'page-reload';
     const started = Date.now();
     // An explicit reload, because the hash is already #/memories and a
@@ -865,8 +984,7 @@ async function main() {
 
     currentSubStep = 'counts-wait';
     const countsWaitStart = Date.now();
-    await waitText(page, '41 memories', 30000);
-    await waitText(page, '20 connections', 30000);
+    await waitListCount(page, 41);
     step15Timings.countsWaitMs = Date.now() - countsWaitStart;
     process.stdout.write(
       `  step15 load: gcBefore=${step15Timings.gcBeforeMs}ms reload=${step15Timings.reloadMs}ms canvasWait=${step15Timings.canvasWaitMs}ms countsWait=${step15Timings.countsWaitMs}ms\n`,
@@ -877,12 +995,14 @@ async function main() {
     const listStart = Date.now();
     await openMemoriesMenu(page);
     await clickText(page, 'button', 'List view');
-    await waitText(page, 'All memories');
+    await waitView(page, 'Library');
+    await waitText(page, 'Choose a memory from the library.');
     step15Timings.listViewMs = Date.now() - listStart;
     const neuralStart = Date.now();
     await openMemoriesMenu(page);
     await clickText(page, 'button', 'Neural map');
-    await page.waitForSelector('canvas');
+    await waitView(page, '3D view');
+    await page.waitForSelector('canvas', { visible: true });
     step15Timings.neuralMapMs = Date.now() - neuralStart;
     step15Timings.listToNeuralMs = Date.now() - listStart;
 
@@ -895,7 +1015,16 @@ async function main() {
     const focused = await page.evaluate(() => document.activeElement?.tagName ?? '');
     if (focused !== 'INPUT') throw new Error(`Ctrl+K did not focus search, got ${focused}`);
     await page.keyboard.type('scaletoken');
-    await waitText(page, 'Synthetic 0', 30000);
+    const firstResult = async () => {
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll('#memory-search-results [role="option"]')].some(
+            (option) => option.textContent?.includes('Synthetic 0'),
+          ),
+        { polling: 100, timeout: 30000 },
+      );
+    };
+    await firstResult();
     step15Timings.ctrlKMs = Date.now() - ctrlKStart;
 
     // Camera controls run against the real canvas.
@@ -905,8 +1034,19 @@ async function main() {
       await page.click(`button[aria-label="${label}"]`);
       await sleep(250);
     }
-    await clickText(page, 'button', 'Synthetic 0');
-    await waitText(page, 'synthetic summary');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('KeyK');
+    await page.keyboard.up('Control');
+    await firstResult();
+    await clickText(page, '[role="option"]', 'Synthetic 0', '#memory-search-results');
+    await page.waitForFunction(
+      (workspace) => {
+        const text = document.querySelector(workspace)?.textContent ?? '';
+        return text.includes('Synthetic 0') && text.includes('synthetic summary');
+      },
+      { polling: 100, timeout: 30000 },
+      WORKSPACE,
+    );
     await page.click('button[aria-label="Focus selection"]');
     await sleep(250);
     step15Timings.cameraControlsMs = Date.now() - cameraStart;
@@ -953,6 +1093,8 @@ async function main() {
     const mobileStart = Date.now();
     await page.setViewport({ width: 480, height: 900 });
     await sleep(600);
+    // The redesign shows the graph totals only in the narrow layout's legend.
+    await waitText(page, '41 memories · 20 connections');
     await page.screenshot({
       path: join(EVIDENCE, '15-mobile-memories.png'),
       fullPage: true,
@@ -1014,6 +1156,7 @@ async function main() {
     renderer,
     hardwareGpu: HARDWARE_GPU,
     inputTimings,
+    restart,
     visualization,
     apiTimingSummary,
     consoleErrors,

@@ -23,7 +23,6 @@ import {
   ACCOUNT_NAV,
   PRIMARY_NAV,
   SECTION_TITLES,
-  shortenIdentifier,
   type AppSection,
   type NavDestination,
 } from './navigation';
@@ -36,6 +35,11 @@ export function Shell() {
   const { state, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { section, detail, navigate } = useAppLocation();
+  // Overview handoffs are transient. Never put proposal tokens or searches in URLs.
+  const [handoff, setHandoff] = useState<{ page: 'search' | 'proposals'; value: string } | null>(null);
+  useEffect(() => {
+    setHandoff(current => current?.page === section ? current : null);
+  }, [section]);
   const compact = useIsCompactViewport();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -140,7 +144,7 @@ export function Shell() {
       >
         <div className={styles.sidebarHeader}>
           <div className={styles.brand}>
-            <AuthMark size={22} />
+            <AuthMark size={32} />
             <span className={styles.brandName}>Memory Atlas</span>
           </div>
           {compact && (
@@ -157,7 +161,6 @@ export function Shell() {
         </div>
 
         <nav className={styles.nav} aria-label="Workspace">
-          <p className={styles.navHeading}>Workspace</p>
           <ul className={styles.navList}>
             {PRIMARY_NAV.map((item) => (
               <NavRow
@@ -172,7 +175,6 @@ export function Shell() {
         </nav>
 
         <nav className={styles.nav} aria-label="Account navigation">
-          <p className={styles.navHeading}>Account</p>
           <ul className={styles.navList}>
             {ACCOUNT_NAV.map((item) => (
               <NavRow
@@ -190,11 +192,6 @@ export function Shell() {
             </li>
           </ul>
         </nav>
-
-        <div className={styles.sidebarFooter}>
-          <p className={styles.sessionHint}>Signed in as</p>
-          <p className={styles.sessionValue}>{shortenIdentifier(principal.principalId)}</p>
-        </div>
       </aside>
 
       {open && (
@@ -230,6 +227,7 @@ export function Shell() {
               routeKey={`${section}:${open ? 'drawer' : 'main'}`}
             />
           </div>
+          {memoriesLocked && <div id="memories-search" className={styles.memorySearch} />}
           <div className={styles.topbarControls}>
             {section === 'memories' && (
               <div id="memories-header-actions" className={styles.headerActions} />
@@ -249,31 +247,32 @@ export function Shell() {
               <span className={styles.avatar} aria-hidden="true">
                 {initial}
               </span>
-              <span className={styles.accountName}>{shortenIdentifier(principal.principalId, 8, 3)}</span>
             </button>
-            <IconButton label="Sign out" onClick={onLogout}>
-              <LogoutIcon size={18} />
-            </IconButton>
           </div>
         </header>
 
         <main
           id="main-content"
           ref={mainRef}
-          className={`${styles.content}${memoriesLocked ? ` ${styles.contentLocked}` : ''}`}
+          className={`${styles.content} ${section === 'overview' ? styles.overview : section === 'proposals' ? styles.proposals : ''}${memoriesLocked ? ` ${styles.contentLocked}` : ''}`}
           tabIndex={-1}
         >
           {section === 'overview' ? (
-            <Dashboard onNavigate={onNavigate} />
+            <Dashboard onNavigate={(page, value) => {
+              if (value && (page === 'search' || page === 'proposals')) {
+                setHandoff({page, value});
+                onNavigate(page);
+              } else onNavigate(page, value);
+            }} />
           ) : section === 'memories' ? (
             <MemoriesView
               initialMemoryId={detail}
               onOpenArchive={() => onNavigate('archive')}
             />
           ) : section === 'proposals' ? (
-            <ProposalsView onOpenMemory={(id) => onNavigate('memories', id)} />
+            <ProposalsView initialToken={handoff?.page === 'proposals' ? handoff.value : undefined} onOpenMemory={(id) => onNavigate('memories', id)} />
           ) : section === 'search' ? (
-            <SearchView />
+            <SearchView initialQuery={handoff?.page === 'search' ? handoff.value : undefined} />
           ) : section === 'projects' ? (
             <ProjectsView />
           ) : section === 'archive' ? (

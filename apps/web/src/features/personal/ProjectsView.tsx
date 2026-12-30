@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
+import { ProjectsIcon, RotateIcon, SearchIcon } from '@/components/icons/icons';
+import ui from './Projects.module.css';
 import { Button } from '@/components/atoms/Button/Button';
 import { describePersonalError } from './api';
 import {
@@ -26,6 +28,9 @@ function ProjectsBody() {
   const unbind = useUnbindProjectWorkspace();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mode, setMode] = useState<'view' | 'create' | 'edit'>('view');
+  const [filter, setFilter] = useState('');
+  const [linking, setLinking] = useState(false);
   const [newProjectId, setNewProjectId] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
   const [newDescription, setNewDescription] = useState('');
@@ -35,12 +40,29 @@ function ProjectsBody() {
   const [error, setError] = useState<string | null>(null);
 
   const items = projects.data?.items ?? [];
-  const selected: ProjectView | null = useMemo(
-    () => items.find((item) => item.projectId === selectedId) ?? items[0] ?? null,
-    [items, selectedId],
-  );
-
   const busy = upsert.isPending || bind.isPending || unbind.isPending;
+
+  const visible = items.filter((item) =>
+    [item.displayName, item.projectId].some((value) =>
+      value.toLowerCase().includes(filter.trim().toLowerCase()),
+    ),
+  );
+  const selected = visible.find((item) => item.projectId === selectedId) ?? visible[0] ?? null;
+  const reset = () => {
+    setMode('view');
+    setLinking(false);
+    setWorkspacePath('');
+    setFeedback(null);
+    setError(null);
+  };
+  const startForm = (project?: ProjectView) => {
+    reset();
+    setMode(project ? 'edit' : 'create');
+    setNewDisplayName(project?.displayName ?? '');
+    setNewProjectId(project?.projectId ?? '');
+    setNewDescription(project?.description ?? '');
+    setNewSharedScope(project?.sharedScope ?? false);
+  };
 
   const handleCreateOrUpdate = (event: React.FormEvent) => {
     event.preventDefault();
@@ -52,6 +74,12 @@ function ProjectsBody() {
       setError('Project ID and display name are required.');
       return;
     }
+    if (mode === 'create' && items.some((item) => item.projectId === projectId)) {
+      setError(
+        'That project ID is already in use. Choose another ID or edit the existing project.',
+      );
+      return;
+    }
     upsert.mutate(
       {
         projectId,
@@ -61,12 +89,14 @@ function ProjectsBody() {
       },
       {
         onSuccess: (saved) => {
+          reset();
+          setFilter('');
           setSelectedId(saved.projectId);
           setNewProjectId('');
           setNewDisplayName('');
           setNewDescription('');
           setNewSharedScope(false);
-          setFeedback(`Saved stable project "${saved.projectId}".`);
+          setFeedback(`Saved “${saved.displayName}”.`);
         },
         onError: (failure) => setError(describePersonalError(failure)),
       },
@@ -80,15 +110,16 @@ function ProjectsBody() {
     setFeedback(null);
     const cleaned = workspacePath.trim();
     if (!cleaned) {
-      setError('Enter an absolute workspace path to bind.');
+      setError('Enter the full path to your project folder.');
       return;
     }
     bind.mutate(
       { projectId: selected.projectId, workspacePath: cleaned },
       {
         onSuccess: () => {
+          setLinking(false);
           setWorkspacePath('');
-          setFeedback(`Bound workspace path to "${selected.projectId}".`);
+          setFeedback(`Folder linked to ${selected.displayName}.`);
         },
         onError: (failure) => setError(describePersonalError(failure)),
       },
@@ -103,7 +134,7 @@ function ProjectsBody() {
       { projectId: selected.projectId, workspacePath: pathToRemove },
       {
         onSuccess: () => {
-          setFeedback(`Unbound "${pathToRemove}" from "${selected.projectId}".`);
+          setFeedback(`Folder unlinked from ${selected.displayName}.`);
         },
         onError: (failure) => setError(describePersonalError(failure)),
       },
@@ -126,10 +157,10 @@ function ProjectsBody() {
         onSuccess: (saved) => {
           setFeedback(
             !selected.registered
-              ? `Registered historical project "${saved.projectId}" with strict project isolation.`
+              ? `Registered ${saved.displayName}. Searches use only this project.`
               : saved.sharedScope
-                ? `Enabled intentional shared scope for "${saved.projectId}".`
-                : `Restricted "${saved.projectId}" to strict project-only scope.`,
+                ? `Searches in ${saved.displayName} now include shared memories.`
+                : `Searches now use only memories from ${saved.displayName}.`,
           );
         },
         onError: (failure) => setError(describePersonalError(failure)),
@@ -150,214 +181,273 @@ function ProjectsBody() {
     : null;
 
   return (
-    <div className={styles.view}>
-      {feedback && (
-        <p className={styles.notice} role="status">
-          {feedback}
-        </p>
-      )}
-      {error && (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      )}
-
-      <section className={styles.panel} aria-labelledby="projects-list-heading">
-        <div className={styles.panelHeader}>
-          <div className={styles.row}>
-            <h2 id="projects-list-heading" className={styles.panelTitle}>
-              Registered and historical projects
-            </h2>
-            <span className={styles.pill}>{items.length}</span>
-          </div>
-          <Button variant="quiet" disabled={projects.isFetching} onClick={() => void projects.refetch()}>
-            Refresh
-          </Button>
+    <div className={ui.page}>
+      <section className={ui.rail} aria-labelledby="projects-list-heading">
+        <div className={ui.bar}>
+          <h2 id="projects-list-heading">Project list</h2>
+          <span className={ui.count}>
+            {filter ? visible.length + ' / ' : ''}
+            {items.length}
+          </span>
+          <button
+            className={ui.refresh}
+            type="button"
+            aria-label="Refresh projects"
+            title="Refresh projects"
+            disabled={projects.isFetching || busy}
+            onClick={() => void projects.refetch()}
+          >
+            <RotateIcon size={17} />
+          </button>
         </div>
-
-        {projects.isError ? (
-          <p className={styles.error} role="alert">
+        <label className={ui.search}>
+          <SearchIcon size={17} />
+          <input
+            type="search"
+            placeholder="Find a project…"
+            aria-label="Find a project"
+            value={filter}
+            onChange={(event) => {
+              if (mode === 'view') reset();
+              setFilter(event.target.value);
+            }}
+            disabled={busy}
+          />
+        </label>
+        <button
+          className={ui.new}
+          disabled={busy || !projects.data || mode === 'create'}
+          onClick={() => startForm()}
+        >
+          + New project
+        </button>
+        {projects.isLoading && <p role="status">Loading projects…</p>}
+        {projects.isError && (
+          <p role="alert" className={styles.error}>
             {describePersonalError(projects.error)}
           </p>
-        ) : projects.isLoading ? (
-          <p className={styles.muted}>Loading projects…</p>
-        ) : items.length === 0 ? (
-          <p className={styles.empty}>
-            No projects yet. Register a stable project below to map workspaces and isolate
-            retrieval.
-          </p>
-        ) : (
-          <div className={styles.inboxGrid}>
-            <ul className={styles.list} aria-label="Project list">
-              {items.map((item) => {
-                const active = item.projectId === selected?.projectId;
-                return (
-                  <li key={item.projectId}>
-                    <button
-                      type="button"
-                      className={`${styles.listItem} ${active ? styles.listItemActive : ''}`}
-                      aria-current={active ? 'true' : undefined}
-                      onClick={() => {
-                        setSelectedId(item.projectId);
-                        setError(null);
-                      }}
-                    >
-                      <span className={styles.itemTitle}>
-                        <span>{item.displayName}</span>
-                        <span className={styles.tag}>
-                          {item.registered ? 'registered' : 'historical'}
-                        </span>
-                      </span>
-                      <span className={styles.itemMeta}>
-                        <span className={styles.inlineCode}>{item.projectId}</span>
-                        <span>{item.memoryCount} memories</span>
-                        <span>{item.workspacePaths.length} workspaces</span>
-                        {item.sharedScope && <span>shared scope</span>}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-
-            {selected && (
-              <div className={styles.inboxDetail} aria-label="Selected project details">
-                <div className={styles.panelHeader}>
-                  <div>
-                    <h3 className={styles.panelTitle}>{selected.displayName}</h3>
-                    <p className={styles.muted}>
-                      Stable ID <span className={styles.inlineCode}>{selected.projectId}</span> ·{' '}
-                      {selected.memoryCount} active memories
-                    </p>
-                  </div>
-                  <span
-                    className={`${styles.pill} ${selected.sharedScope ? styles.pillReady : ''}`}
-                  >
-                    {selected.sharedScope ? 'Shared scope opted in' : 'Strict project isolation'}
-                  </span>
-                </div>
-
-                {selected.description && <p className={styles.lede}>{selected.description}</p>}
-
-                <div className={styles.actions}>
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={handleRegisterOrToggleSharedScope}
-                  >
-                    {selected.registered
-                      ? selected.sharedScope
-                        ? 'Switch to strict isolation'
-                        : 'Enable intentional shared scope'
-                      : 'Register historical project'}
-                  </Button>
-                </div>
-
-                <div className={styles.stack}>
-                  <p className={styles.fieldLabel}>Bound workspace paths</p>
-                  {selected.workspacePaths.length === 0 ? (
-                    <p className={styles.muted}>No explicit workspace paths bound yet.</p>
-                  ) : (
-                    <ul className={styles.list}>
-                      {selected.workspacePaths.map((boundPath) => (
-                        <li key={boundPath} className={styles.panelHeader}>
-                          <span className={styles.inlineCode}>{boundPath}</span>
-                          <Button
-                            variant="quiet"
-                            disabled={busy}
-                            onClick={() => handleUnbind(boundPath)}
-                          >
-                            Unbind
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {selected.registered && (
-                    <form className={styles.actions} onSubmit={handleBindWorkspace}>
-                      <label className={styles.field} style={{ flex: 1 }}>
-                        <span className="visually-hidden">Absolute workspace path</span>
-                        <input
-                          className={styles.input}
-                          placeholder="C:\Users\dev\repos\my-project or /home/dev/my-project"
-                          value={workspacePath}
-                          onChange={(event) => setWorkspacePath(event.target.value)}
-                        />
-                      </label>
-                      <Button type="submit" variant="solid" disabled={busy}>
-                        Bind workspace
-                      </Button>
-                    </form>
-                  )}
-                </div>
-
-                {workspaceJsonSnippet && (
-                  <div className={styles.stack}>
-                    <p className={styles.fieldLabel}>
-                      Explicit client config (<span className={styles.inlineCode}>.memory-atlas/workspace.json</span>)
-                    </p>
-                    <pre className={styles.presentation}>{workspaceJsonSnippet}</pre>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
         )}
+        {items.length > 0 && !visible.length && <p>No matching projects.</p>}
+        <ul>
+          {visible.map((item) => (
+            <li key={item.projectId}>
+              <button
+                className={ui.item}
+                disabled={busy}
+                aria-current={mode !== 'create' && selected?.projectId === item.projectId}
+                onClick={() => {
+                  reset();
+                  setSelectedId(item.projectId);
+                }}
+              >
+                <ProjectsIcon size={18} />
+                <span>
+                  {item.displayName}
+                  <small>
+                    {item.memoryCount} {item.memoryCount === 1 ? 'memory' : 'memories'}
+                    {!item.registered && (
+                      <>
+                        {' '}
+                        · <span>historical</span>
+                      </>
+                    )}
+                  </small>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       </section>
 
-      <section className={styles.panel} aria-labelledby="create-project-heading">
-        <h2 id="create-project-heading" className={styles.panelTitle}>
-          Register stable project
-        </h2>
-        <form className={styles.stack} onSubmit={handleCreateOrUpdate}>
-          <div className={styles.inboxFormRow}>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Stable project ID</span>
+      <div className={ui.detail}>
+        {feedback && (
+          <p className={styles.notice} role="status">
+            {feedback}
+          </p>
+        )}
+        {error && (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        )}
+        {mode !== 'view' ? (
+          <form className={ui.editor} onSubmit={handleCreateOrUpdate}>
+            <h2>{mode === 'create' ? 'New project' : 'Edit project'}</h2>
+            <label>
+              Project name
               <input
+                autoFocus
                 className={styles.input}
-                placeholder="e.g. memory-atlas-core"
-                value={newProjectId}
-                onChange={(event) => setNewProjectId(event.target.value)}
-                required
-              />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Display name</span>
-              <input
-                className={styles.input}
-                placeholder="e.g. Memory Atlas Core"
                 value={newDisplayName}
                 onChange={(event) => setNewDisplayName(event.target.value)}
                 required
               />
             </label>
-          </div>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Description (optional)</span>
-            <input
-              className={styles.input}
-              value={newDescription}
-              onChange={(event) => setNewDescription(event.target.value)}
-            />
-          </label>
-          <label className={styles.actions}>
-            <input
-              type="checkbox"
-              checked={newSharedScope}
-              onChange={(event) => setNewSharedScope(event.target.checked)}
-            />
-            <span className={styles.muted}>
-              Include intentional workspace-shared memories alongside this project during retrieval
-            </span>
-          </label>
-          <div className={styles.actions}>
-            <Button type="submit" variant="solid" disabled={busy}>
-              {upsert.isPending ? 'Saving…' : 'Save project'}
-            </Button>
-          </div>
-        </form>
-      </section>
+            <label>
+              Project ID
+              <input
+                aria-label="Project ID"
+                className={styles.input}
+                value={newProjectId}
+                readOnly={mode === 'edit'}
+                onChange={(event) => setNewProjectId(event.target.value)}
+                placeholder="atlas-core"
+                required
+              />
+              <small>Your AI tools use this permanent ID to find the project.</small>
+            </label>
+            <label>
+              Description (optional)
+              <textarea
+                className={styles.input}
+                rows={3}
+                value={newDescription}
+                onChange={(event) => setNewDescription(event.target.value)}
+              />
+            </label>
+            <label className={ui.check}>
+              <input
+                type="checkbox"
+                checked={newSharedScope}
+                onChange={(event) => setNewSharedScope(event.target.checked)}
+              />
+              Include shared workspace memories in project searches
+            </label>
+            <div className={styles.actions}>
+              <button className={ui.primary} disabled={busy}>
+                {upsert.isPending ? 'Saving…' : 'Save project'}
+              </button>
+              <Button variant="quiet" type="button" disabled={busy} onClick={reset}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : selected ? (
+          <article key={selected.projectId} aria-label="Selected project details">
+            <div className={ui.bar}>
+              <h2>{selected.displayName}</h2>
+              {selected.registered && (
+                <Button variant="quiet" disabled={busy} onClick={() => startForm(selected)}>
+                  Edit project
+                </Button>
+              )}
+            </div>
+            {selected.description && <p>{selected.description}</p>}
+            {!selected.registered ? (
+              <section>
+                <h3>Set up this project</h3>
+                <p>
+                  This project has existing memories. Register it to link folders and manage
+                  search settings.
+                </p>
+                <button
+                  className={ui.primary}
+                  disabled={busy}
+                  onClick={handleRegisterOrToggleSharedScope}
+                >
+                  Register historical project
+                </button>
+              </section>
+            ) : (
+              <>
+                <section>
+                  <div className={ui.bar}>
+                    <h3>Linked folders</h3>
+                    {!linking && (
+                      <button
+                        className={ui.primary}
+                        disabled={busy}
+                        onClick={() => setLinking(true)}
+                      >
+                        Link folder
+                      </button>
+                    )}
+                  </div>
+                  {!selected.workspacePaths.length && (
+                    <p>
+                      Link your local project folder so supported AI tools can find the right
+                      memories.
+                    </p>
+                  )}
+                  {selected.workspacePaths.map((path) => (
+                    <div key={path} className={ui.path}>
+                      <ProjectsIcon size={17} />
+                      <code>{path}</code>
+                      <Button
+                        variant="quiet"
+                        disabled={busy}
+                        onClick={() => handleUnbind(path)}
+                      >
+                        Unlink
+                      </Button>
+                    </div>
+                  ))}
+                  {linking && (
+                    <form className={ui.link} onSubmit={handleBindWorkspace}>
+                      <label>
+                        Full folder path
+                        <input
+                          autoFocus
+                          required
+                          className={styles.input}
+                          placeholder="e.g. C:\Work\atlas or /home/dev/atlas"
+                          value={workspacePath}
+                          onChange={(event) => setWorkspacePath(event.target.value)}
+                        />
+                      </label>
+                      <div className={styles.actions}>
+                        <button className={ui.primary} disabled={busy}>
+                          {bind.isPending ? 'Linking…' : 'Save folder'}
+                        </button>
+                        <Button type="button" variant="quiet" disabled={busy} onClick={reset}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </form>
+                  )}
+                </section>
+                <section>
+                  <h3>Search scope</h3>
+                  <p>
+                    {selected.sharedScope
+                      ? 'Searches include this project and shared workspace memories.'
+                      : 'Searches use only memories from this project.'}
+                  </p>
+                  <label className={ui.check}>
+                    <input
+                      type="checkbox"
+                      checked={selected.sharedScope}
+                      disabled={busy}
+                      onChange={handleRegisterOrToggleSharedScope}
+                    />
+                    Include shared workspace memories
+                  </label>
+                </section>
+              </>
+            )}
+            <details className={ui.config}>
+              <summary>AI client configuration</summary>
+              <p>
+                Project ID <code>{selected.projectId}</code>
+              </p>
+              <p>
+                For clients that read a workspace file, use this configuration in{' '}
+                <code>.memory-atlas/workspace.json</code>.
+              </p>
+              <pre>{workspaceJsonSnippet}</pre>
+            </details>
+          </article>
+        ) : items.length ? (
+          <p>Try another project name or ID.</p>
+        ) : (
+          projects.data && (
+            <>
+              <h2>Create your first project</h2>
+              <p>Choose New project to organize memories for a codebase.</p>
+            </>
+          )
+        )}
+      </div>
     </div>
   );
 }

@@ -115,14 +115,8 @@ export function MemoryBrain({
     [model, selectedId],
   );
 
-  // Hover emphasis: the hovered memory plus its real neighbors.
-  const hoverIds = useMemo(() => {
-    if (hoveredId === null) return null;
-    const ids = new Set<string>([hoveredId]);
-    const neighbors = model.adjacency.get(hoveredId);
-    if (neighbors) for (const id of neighbors) ids.add(id);
-    return ids;
-  }, [model, hoveredId]);
+  // Only incident edges should light up, never a neighbor's entire network.
+  const activeId = hoveredId ?? selectedId;
 
   const hoverNeighborIds = useMemo(() => {
     if (hoveredId === null) return null;
@@ -138,20 +132,21 @@ export function MemoryBrain({
       <Connections
         model={model}
         palette={palette}
-        emphasisIds={emphasisIds}
-        hoverIds={hoverIds}
+        activeId={activeId}
         focusIds={focusIds}
         connectionsVisible={connectionsVisible}
       />
 
-      <SynapsePulses
-        model={model}
-        palette={palette}
-        emphasisIds={emphasisIds}
-        selectedId={selectedId}
-        reducedMotion={reducedMotion}
-        compact={compact}
-      />
+      {connectionsVisible && (
+        <SynapsePulses
+          model={model}
+          palette={palette}
+          emphasisIds={emphasisIds}
+          selectedId={selectedId}
+          reducedMotion={reducedMotion}
+          compact={compact}
+        />
+      )}
 
       <MemoryNodes
         model={model}

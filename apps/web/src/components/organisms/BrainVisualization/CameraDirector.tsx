@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { Vector3 } from 'three';
@@ -27,6 +27,14 @@ export function CameraDirector({ model, selectedId }: CameraDirectorProps) {
   const camera = useThree((state) => state.camera);
   const controls = useThree((state) => state.controls) as OrbitControlsImpl | null;
   const size = useThree((state) => state.size);
+  // Preserve the horizontal field of view as the inspector opens, without
+  // resetting the user's orbit, target or distance.
+  const aspect = size.width / Math.max(1, size.height);
+  const zoom = Math.min(1, Math.max(0.01, aspect / 1.18));
+  useLayoutEffect(() => {
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+  }, [camera, zoom]);
 
   // Actual layout framing: bounding sphere of the real node positions.
   const sphere = useMemo(() => boundingSphereOf(model), [model]);
@@ -38,13 +46,12 @@ export function CameraDirector({ model, selectedId }: CameraDirectorProps) {
   const frameDistance = useCallback(
     (radius: number): number => {
       const perspective = camera as PerspectiveCameraLike;
-      const vfov = ((perspective.fov ?? 42) * Math.PI) / 180;
-      const aspect = size.width / Math.max(1, size.height);
+      const vfov = 2 * Math.atan(Math.tan(((perspective.fov ?? 42) * Math.PI) / 360) / zoom);
       const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
       const limiting = Math.min(vfov, hfov);
       return Math.min(30, Math.max(7, radius / Math.tan(limiting / 2)));
     },
-    [camera, size],
+    [camera, aspect, zoom],
   );
 
   useEffect(() => {

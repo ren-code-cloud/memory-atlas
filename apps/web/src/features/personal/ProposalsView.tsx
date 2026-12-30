@@ -1,3 +1,5 @@
+import ui from './Review.module.css';
+import { RotateIcon, ProjectsIcon } from '@/components/icons/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/atoms/Button/Button';
 import { MarkdownView } from '@/features/archive/markdown';
@@ -59,26 +61,30 @@ function formatSourceLabel(item: AgentProposalView): string {
 
 export function ProposalsView({
   onOpenMemory,
+  initialToken,
 }: {
+  initialToken?: string;
   onOpenMemory?: (memoryId: string) => void;
 }) {
   return (
     <RequireRepository>
-      <ProposalsInboxBody onOpenMemory={onOpenMemory} />
+      <ProposalsInboxBody initialToken={initialToken} onOpenMemory={onOpenMemory} />
     </RequireRepository>
   );
 }
 
 function ProposalsInboxBody({
   onOpenMemory,
+  initialToken,
 }: {
+  initialToken?: string;
   onOpenMemory?: (memoryId: string) => void;
 }) {
   const inbox = useAgentProposalsQuery(true);
   const adopt = useAdoptAgentProposal();
   const discard = useDiscardAgentProposal();
 
-  const [selectedToken, setSelectedToken] = useState<string | null>(null);
+  const [selectedToken, setSelectedToken] = useState<string | null>(initialToken ?? null);
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState<EditDraftState | null>(null);
@@ -104,6 +110,7 @@ function ProposalsInboxBody({
   }, [items, sourceFilter]);
 
   useEffect(() => {
+    if (!inbox.data) return;
     if (filtered.length === 0) {
       setSelectedToken(null);
       setEditing(false);
@@ -115,7 +122,7 @@ function ProposalsInboxBody({
       setEditing(false);
       setEditForm(null);
     }
-  }, [filtered, selectedToken]);
+  }, [filtered, selectedToken, inbox.data]);
 
   const selected = useMemo(
     () => filtered.find((item) => item.token === selectedToken) ?? filtered[0] ?? null,
@@ -188,7 +195,9 @@ function ProposalsInboxBody({
       onSuccess: () => {
         setEditing(false);
         setEditForm(null);
-        setNotice(`Proposal "${selected.title}" was rejected and discarded. Nothing was published.`);
+        setNotice(
+          `Proposal "${selected.title}" was rejected and discarded. Nothing was published.`,
+        );
       },
       onError: (failure) => {
         setActionError(describePersonalError(failure));
@@ -198,7 +207,7 @@ function ProposalsInboxBody({
   };
 
   return (
-    <div className={styles.view}>
+    <div data-inbox className={ui.inbox}>
       {published && (
         <div className={styles.banner} role="status">
           <span>
@@ -226,65 +235,72 @@ function ProposalsInboxBody({
         </p>
       )}
 
-      <section className={styles.panel} aria-labelledby="proposal-inbox-heading">
-        <div className={styles.panelHeader}>
-          <div className={styles.row}>
-            <h2 id="proposal-inbox-heading" className={styles.panelTitle}>
-              Proposal queue
-            </h2>
-            <span
-              className={`${styles.pill} ${pendingCount > 0 ? styles.pillWarn : styles.pillReady}`}
-              aria-label={`${pendingCount} pending proposals`}
-            >
-              {pendingCount} pending
-            </span>
+      <section className={ui.queue} aria-labelledby="proposal-inbox-heading">
+        <div className={ui.rail}>
+          <div className={ui.queueHead}>
+            <div className={styles.row}>
+              <h2
+                id="proposal-inbox-heading"
+                className={ui.heading}
+                aria-label="Proposal queue"
+              >
+                Pending
+              </h2>
+              <span className={ui.number}>
+                <span aria-hidden="true">{pendingCount}</span>
+                <span className="visually-hidden">{pendingCount} pending</span>
+              </span>
+            </div>
+            <div className={styles.actions}>
+              {sources.length > 1 && (
+                <label className={styles.inlineFilter}>
+                  <span className="visually-hidden">Filter by source platform</span>
+                  <select
+                    className={styles.select}
+                    value={sourceFilter}
+                    onChange={(event) => setSourceFilter(event.target.value)}
+                  >
+                    <option value="all">All sources ({items.length})</option>
+                    {sources.map((src) => (
+                      <option key={src} value={src}>
+                        {src}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <Button
+                aria-label="Refresh"
+                variant="quiet"
+                disabled={inbox.isFetching}
+                onClick={() => void inbox.refetch()}
+              >
+                <RotateIcon size={19} />
+              </Button>
+            </div>
           </div>
-          <div className={styles.actions}>
-            {sources.length > 1 && (
-              <label className={styles.inlineFilter}>
-                <span className="visually-hidden">Filter by source platform</span>
-                <select
-                  className={styles.select}
-                  value={sourceFilter}
-                  onChange={(event) => setSourceFilter(event.target.value)}
-                >
-                  <option value="all">All sources ({items.length})</option>
-                  {sources.map((src) => (
-                    <option key={src} value={src}>
-                      {src}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <Button variant="quiet" disabled={inbox.isFetching} onClick={() => void inbox.refetch()}>
-              {inbox.isFetching ? 'Refreshing…' : 'Refresh'}
-            </Button>
-          </div>
-        </div>
 
-        {inbox.isError ? (
-          <p className={styles.error} role="alert">
-            {describePersonalError(inbox.error)}
-          </p>
-        ) : inbox.isLoading ? (
-          <p className={styles.muted}>Loading pending proposals…</p>
-        ) : filtered.length === 0 ? (
-          <p className={styles.empty}>
-            No pending agent proposals. When an assistant calls{' '}
-            <span className={styles.inlineCode}>memory_propose</span>, drafts appear here for
-            human review.
-          </p>
-        ) : (
-          <div className={styles.inboxGrid}>
-            <ul className={styles.list} aria-label="Pending proposal list">
+          {inbox.isError ? (
+            <p className={styles.error} role="alert">
+              {describePersonalError(inbox.error)}
+            </p>
+          ) : inbox.isLoading ? (
+            <p className={styles.muted}>Loading pending proposals…</p>
+          ) : filtered.length === 0 ? (
+            <p className={styles.empty}>
+              {sourceFilter === 'all'
+                ? 'No pending proposals.'
+                : 'No proposals from this source.'}
+            </p>
+          ) : (
+            <ul className={ui.list} aria-label="Pending proposal list">
               {filtered.map((item) => {
                 const active = item.token === selected?.token;
                 return (
                   <li key={item.token}>
                     <button
                       type="button"
-                      className={`${styles.listItem} ${active ? styles.listItemActive : ''}`}
+                      className={ui.proposal}
                       aria-current={active ? 'true' : undefined}
                       onClick={() => {
                         setSelectedToken(item.token);
@@ -293,183 +309,198 @@ function ProposalsInboxBody({
                         setActionError(null);
                       }}
                     >
-                      <span className={styles.itemTitle}>
-                        <span>{item.title}</span>
-                        <span className={styles.tag}>{item.knowledgeType}</span>
-                      </span>
-                      <span className={styles.itemMeta}>
-                        <span>source: {formatSourceLabel(item)}</span>
-                        {item.projectId && <span>project {item.projectId}</span>}
-                        <span>{new Date(item.createdAt).toLocaleString()}</span>
-                      </span>
-                      <span className={styles.snippet}>{item.summary}</span>
+                      <strong>{item.title}</strong>
+                      <small>
+                        {item.projectId ?? 'Workspace'} ·{' '}
+                        {new Date(item.createdAt).toLocaleDateString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                        })}
+                      </small>
                     </button>
                   </li>
                 );
               })}
             </ul>
-
-            {selected && (
-              <div className={styles.inboxDetail} aria-label="Selected proposal detail">
-                <div className={styles.panelHeader}>
-                  <div>
-                    <p className={styles.eyebrow}>Source attribution</p>
-                    <p className={styles.muted}>
-                      Platform <span className={styles.inlineCode}>{formatSourceLabel(selected)}</span>{' '}
-                      · Integration{' '}
-                      <span className={styles.inlineCode}>{selected.integrationId}</span> · Created{' '}
-                      {new Date(selected.createdAt).toLocaleString()}
-                    </p>
-                  </div>
-                  <span className={styles.pill}>{selected.status}</span>
-                </div>
-
-                {editing && editForm ? (
-                  <form
-                    className={styles.stack}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      submitAdopt(true);
-                    }}
-                  >
-                    <label className={styles.field}>
-                      <span className={styles.fieldLabel}>Title</span>
-                      <input
-                        className={styles.input}
-                        value={editForm.title}
-                        onChange={(event) =>
-                          setEditForm({ ...editForm, title: event.target.value })
-                        }
-                        required
-                      />
-                    </label>
-                    <label className={styles.field}>
-                      <span className={styles.fieldLabel}>Summary</span>
-                      <input
-                        className={styles.input}
-                        value={editForm.summary}
-                        onChange={(event) =>
-                          setEditForm({ ...editForm, summary: event.target.value })
-                        }
-                        required
-                      />
-                    </label>
-                    <div className={styles.inboxFormRow}>
-                      <label className={styles.field}>
-                        <span className={styles.fieldLabel}>Knowledge type</span>
-                        <select
-                          className={styles.select}
-                          value={editForm.knowledgeType}
-                          onChange={(event) =>
-                            setEditForm({
-                              ...editForm,
-                              knowledgeType: event.target.value as KnowledgeType,
-                            })
-                          }
-                        >
-                          {KNOWLEDGE_TYPES.map((type) => (
-                            <option key={type} value={type}>
-                              {type}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className={styles.field}>
-                        <span className={styles.fieldLabel}>Importance</span>
-                        <select
-                          className={styles.select}
-                          value={editForm.importance}
-                          onChange={(event) =>
-                            setEditForm({
-                              ...editForm,
-                              importance: event.target.value as Importance,
-                            })
-                          }
-                        >
-                          {IMPORTANCE_LEVELS.map((level) => (
-                            <option key={level} value={level}>
-                              {level}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    <div className={styles.inboxFormRow}>
-                      <label className={styles.field}>
-                        <span className={styles.fieldLabel}>Project ID (optional)</span>
-                        <input
-                          className={styles.input}
-                          value={editForm.projectId}
-                          placeholder="Workspace-wide if empty"
-                          onChange={(event) =>
-                            setEditForm({ ...editForm, projectId: event.target.value })
-                          }
-                        />
-                      </label>
-                      <label className={styles.field}>
-                        <span className={styles.fieldLabel}>Tags (comma-separated)</span>
-                        <input
-                          className={styles.input}
-                          value={editForm.tags}
-                          onChange={(event) =>
-                            setEditForm({ ...editForm, tags: event.target.value })
-                          }
-                        />
-                      </label>
-                    </div>
-                    <label className={styles.field}>
-                      <span className={styles.fieldLabel}>Markdown content</span>
-                      <textarea
-                        className={styles.textarea}
-                        rows={8}
-                        value={editForm.content}
-                        onChange={(event) =>
-                          setEditForm({ ...editForm, content: event.target.value })
-                        }
-                        required
-                      />
-                    </label>
-                    <div className={styles.actions}>
-                      <Button type="submit" variant="solid" disabled={busy}>
-                        {adopt.isPending ? 'Adopting…' : 'Adopt edited draft & review'}
-                      </Button>
-                      <Button type="button" variant="quiet" disabled={busy} onClick={cancelEdit}>
-                        Cancel edit
-                      </Button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className={styles.stack}>
-                    <h3 className={styles.panelTitle}>{selected.title}</h3>
-                    <p className={styles.lede}>{selected.summary}</p>
-                    <div className={styles.tags}>
-                      <span className={styles.tag}>{selected.knowledgeType}</span>
-                      <span className={styles.tag}>{selected.importance}</span>
-                      {selected.projectId && (
-                        <span className={styles.tag}>project:{selected.projectId}</span>
-                      )}
-                      {selected.tags.map((tag) => (
-                        <span key={tag} className={styles.tag}>
-                          {tag}
-                        </span>
+          )}
+        </div>
+        {selected && !inbox.isError && (
+          <div className={ui.reader} key={selected.token} aria-label="Selected proposal detail">
+            <div className={ui.status}>
+              <span>{selected.status === 'pending' ? 'Pending review' : selected.status}</span>
+              <time dateTime={selected.createdAt}>
+                {new Date(selected.createdAt).toLocaleDateString(undefined, {
+                  dateStyle: 'medium',
+                })}
+              </time>
+            </div>
+            {editing && editForm ? (
+              <form
+                className={styles.stack}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitAdopt(true);
+                }}
+              >
+                <label className={styles.field}>
+                  <span className={styles.fieldLabel}>Title</span>
+                  <input
+                    className={styles.input}
+                    value={editForm.title}
+                    onChange={(event) =>
+                      setEditForm({ ...editForm, title: event.target.value })
+                    }
+                    required
+                  />
+                </label>
+                <label className={styles.field}>
+                  <span className={styles.fieldLabel}>Summary</span>
+                  <input
+                    className={styles.input}
+                    value={editForm.summary}
+                    onChange={(event) =>
+                      setEditForm({ ...editForm, summary: event.target.value })
+                    }
+                    required
+                  />
+                </label>
+                <div className={styles.inboxFormRow}>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Knowledge type</span>
+                    <select
+                      className={styles.select}
+                      value={editForm.knowledgeType}
+                      onChange={(event) =>
+                        setEditForm({
+                          ...editForm,
+                          knowledgeType: event.target.value as KnowledgeType,
+                        })
+                      }
+                    >
+                      {KNOWLEDGE_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
                       ))}
-                    </div>
-                    <div className={styles.markdown} aria-label="Proposed markdown content">
-                      <MarkdownView markdown={selected.content} />
-                    </div>
-                    <div className={styles.actions}>
-                      <Button variant="solid" disabled={busy} onClick={() => submitAdopt(false)}>
-                        {adopt.isPending ? 'Preparing review…' : 'Adopt & review'}
-                      </Button>
-                      <Button variant="ghost" disabled={busy} onClick={beginEdit}>
-                        Edit before adopting
-                      </Button>
-                      <Button variant="quiet" disabled={busy} onClick={handleDiscard}>
-                        {discard.isPending ? 'Rejecting…' : 'Reject & discard'}
-                      </Button>
-                    </div>
+                    </select>
+                  </label>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Importance</span>
+                    <select
+                      className={styles.select}
+                      value={editForm.importance}
+                      onChange={(event) =>
+                        setEditForm({
+                          ...editForm,
+                          importance: event.target.value as Importance,
+                        })
+                      }
+                    >
+                      {IMPORTANCE_LEVELS.map((level) => (
+                        <option key={level} value={level}>
+                          {level}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className={styles.inboxFormRow}>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Project ID (optional)</span>
+                    <input
+                      className={styles.input}
+                      value={editForm.projectId}
+                      placeholder="Workspace-wide if empty"
+                      onChange={(event) =>
+                        setEditForm({ ...editForm, projectId: event.target.value })
+                      }
+                    />
+                  </label>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Tags (comma-separated)</span>
+                    <input
+                      className={styles.input}
+                      value={editForm.tags}
+                      onChange={(event) =>
+                        setEditForm({ ...editForm, tags: event.target.value })
+                      }
+                    />
+                  </label>
+                </div>
+                <label className={styles.field}>
+                  <span className={styles.fieldLabel}>Markdown content</span>
+                  <textarea
+                    className={styles.textarea}
+                    rows={8}
+                    value={editForm.content}
+                    onChange={(event) =>
+                      setEditForm({ ...editForm, content: event.target.value })
+                    }
+                    required
+                  />
+                </label>
+                <div className={styles.actions}>
+                  <Button type="submit" variant="solid" disabled={busy}>
+                    {adopt.isPending ? 'Adopting…' : 'Adopt edited draft & review'}
+                  </Button>
+                  <Button type="button" variant="quiet" disabled={busy} onClick={cancelEdit}>
+                    Cancel edit
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <h3 className={ui.title}>{selected.title}</h3>
+                <div className={ui.metadata}>
+                  <ProjectsIcon size={18} /> {selected.projectId ?? 'Workspace'}
+                  <span>·</span>
+                  {selected.knowledgeType.replace(/_/g, ' ')}
+                  <span>·</span>
+                  {selected.importance} priority
+                </div>
+                <div className={ui.copy}>
+                  <h4>Proposed memory</h4>
+                  {selected.summary.trim() !== selected.content.trim() && (
+                    <p>{selected.summary}</p>
+                  )}
+                  <div aria-label="Proposed markdown content">
+                    <MarkdownView markdown={selected.content} />
                   </div>
-                )}
+                  <div className={ui.tags}>
+                    {selected.tags.map((tag) => (
+                      <span key={tag}>#{tag}</span>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+            <details className={ui.source}>
+              <summary>
+                Source details <span>{formatSourceLabel(selected)}</span>
+              </summary>
+              <p>
+                Integration <code>{selected.integrationId}</code>
+              </p>
+              <p>Created {new Date(selected.createdAt).toLocaleString()}</p>
+            </details>
+            {!editing && (
+              <div className={ui.decision}>
+                <p>You’ll review the draft before publishing.</p>
+                <div className={styles.actions}>
+                  <button
+                    className={ui.primary}
+                    disabled={busy}
+                    onClick={() => submitAdopt(false)}
+                  >
+                    {adopt.isPending ? 'Preparing review…' : 'Adopt & review'}
+                  </button>
+                  <Button variant="ghost" disabled={busy} onClick={beginEdit}>
+                    Edit before adopting
+                  </Button>
+                  <Button variant="quiet" disabled={busy} onClick={handleDiscard}>
+                    {discard.isPending ? 'Rejecting…' : 'Reject & discard'}
+                  </Button>
+                </div>
               </div>
             )}
           </div>

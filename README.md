@@ -103,6 +103,28 @@ pnpm dev --host 127.0.0.1 --port 9003 --strictPort
 
 Open [Memory Atlas](http://127.0.0.1:9003), sign in and [create your first memory](#your-first-memory). To stop, press Ctrl+C in both terminals. Next time, repeat only steps 3 and 4.
 
+## Recover a personal account offline
+
+Only the local deployment operator should run this. Stop the service first.
+Use the existing deployment directory. Recovery refuses multiple users,
+disabled users and accounts without an active password. Anyone with write
+access to the deployment can change its credentials, so restrict filesystem access.
+
+From the project root in Bash, build a separate executable and run the helper
+with your deployment path and replacement email.
+
+~~~bash
+(cd core && CARGO_TARGET_DIR="$HOME/.cache/ma-recovery" cargo build --locked -p ma-server --bin ma-auth)
+install -m 700 "$HOME/.cache/ma-recovery/debug/ma-auth" core/target/debug/ma-auth-recovery
+bash tools/recover-personal.sh "$HOME/.memory-atlas/personal" you@example.com
+~~~
+
+The helper prompts twice for a password and runs `ma-auth recover --data-root DIR
+--email EMAIL --out BACKUP` with the password on stdin. Keep the verified backup
+under your home directory private. Recovery preserves user and principal IDs,
+revokes web sessions and consumes outstanding password reset tokens. Integration
+credentials stay unchanged. Restart the original service and sign in again.
+
 ## Enable search by meaning
 
 This optional setup adds **Ollama**, which runs the embedding model, a Python worker that sends it text, and a LanceDB index that stores the results for fast searches. The first build and model download require internet access and several gigabytes of free disk space. The index grows as you add notes.

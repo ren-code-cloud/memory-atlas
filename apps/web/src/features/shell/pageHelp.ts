@@ -11,7 +11,7 @@ export const PAGE_HELP: Record<AppSection, PageHelpDefinition> = {
     title: 'Overview',
     label: 'About Overview',
     description:
-      'Check your workspace status, summary counts, and recent memories at a glance, or jump straight into common tasks.',
+      'Open a recent memory, search your notes, or review pending proposals.',
   },
   memories: {
     title: 'Memories',
@@ -23,7 +23,7 @@ export const PAGE_HELP: Record<AppSection, PageHelpDefinition> = {
     title: 'Proposals',
     label: 'About Proposals',
     description:
-      'Review, edit, approve, or discard drafts suggested by AI assistants. Nothing is added to your saved memories until you approve it.',
+      'Review, edit, approve, or discard drafts suggested by AI assistants. Approval and publication are separate steps.',
   },
   search: {
     title: 'Search',

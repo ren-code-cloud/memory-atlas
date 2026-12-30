@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { HemisphereLight, DirectionalLight, Fog } from 'three';
-import { Color } from 'three';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import { useTheme } from '@/app/theme';
 import type { MemoryGraph } from '@/features/memory/model/graph';
@@ -22,10 +21,11 @@ interface BrainVisualizationProps {
   compact: boolean;
   /** Allow pointer panning. The legacy explorer keeps the camera directed. */
   enablePan?: boolean;
+  paused?: boolean;
 }
 
 /**
- * Blends the scene backdrop, haze, and light rig toward the active theme's
+ * Blends the scene haze and light rig toward the active theme's
  * palette every frame. Theme switches therefore cross-fade the whole 3D
  * atmosphere — no remounting, no flicker, no graph recomputation.
  */
@@ -34,22 +34,15 @@ function ThemeBlend({ palette }: { palette: VizPalette }) {
   const hemiRef = useRef<HemisphereLight>(null);
   const keyRef = useRef<DirectionalLight>(null);
   const rimRef = useRef<DirectionalLight>(null);
-  const backgroundRef = useRef(new Color(palette.background));
   const fogRef = useRef<Fog | null>(null);
 
   useEffect(() => {
     fogRef.current = (scene.fog as Fog) ?? null;
-    if (scene.background instanceof Color) {
-      backgroundRef.current = scene.background;
-    }
   }, [scene]);
 
   useFrame((_, delta) => {
     const k = 1 - Math.pow(VIZ_MOTION.themeLerp, delta);
 
-    if (scene.background instanceof Color) {
-      scene.background.lerp(palette.background, k);
-    }
     const fog = fogRef.current;
     if (fog) {
       fog.color.lerp(palette.fog, k);
@@ -100,6 +93,7 @@ export function BrainVisualization({
   onSelect,
   compact,
   enablePan = false,
+  paused = false,
 }: BrainVisualizationProps) {
   const reducedMotion = usePrefersReducedMotion();
   const { theme } = useTheme();
@@ -121,18 +115,28 @@ export function BrainVisualization({
   }
 
   return (
-    <div className={styles.root} data-testid="brain-visualization">
+    <div className={styles.root} data-theme={theme} data-testid="brain-visualization">
+      <div className={styles.terrain} aria-hidden="true">
+        <svg viewBox="-500 -500 1000 1000" fill="none" stroke="currentColor">
+          {Array.from({ length: 32 }, (_, i) => (
+            <path
+              key={i}
+              transform={`rotate(${i * 1.6}) scale(${0.26 + i * 0.032})`}
+              d="M0 -372 C184 -406 239 -260 325 -159 S433 87 298 206 S122 377 -41 362 S-279 308 -335 155 S-396 -99 -273 -205 S-138 -346 0 -372Z"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+      </div>
       <Canvas
+        frameloop={paused ? 'never' : 'always'}
         dpr={[1, 2]}
         camera={{
           position: [0, 1.35, compact ? 13.4 : 10.8],
           fov: compact ? 46 : 42,
         }}
-        gl={{ antialias: true }}
+        gl={{ antialias: true, alpha: true }}
       >
-        {/* Backdrop + matching haze; colors are blended per theme by
-            ThemeBlend so distant memories melt into the volume. */}
-        <color attach="background" args={[palette.background.getHex()]} />
         <fog attach="fog" args={[palette.fog.getHex(), palette.fogNear, palette.fogFar]} />
 
         <ThemeBlend palette={palette} />

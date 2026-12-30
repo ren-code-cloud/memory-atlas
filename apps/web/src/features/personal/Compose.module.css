@@ -1,0 +1,361 @@
+.editor {
+  width: min(740px, 100%);
+  min-width: 0;
+  max-height: calc(100dvh - 36px);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface-panel);
+  border: 1px solid var(--color-line-strong);
+}
+.heading,
+.footer,
+.line,
+.tools,
+.query,
+.query label,
+.modes {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.heading,
+.footer {
+  padding: 16px 26px;
+  flex: none;
+}
+.heading {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-line);
+}
+.heading h3,
+.recent h2 {
+  margin: 0;
+  font-size: 1.18rem;
+  letter-spacing: -0.02em;
+}
+.footer {
+  border-top: 1px solid var(--color-line);
+  justify-content: flex-end;
+}
+.footer small {
+  margin-right: auto;
+}
+.body {
+  padding: 20px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.body > * {
+  flex: none;
+}
+.body label,
+.tools > label,
+.search details label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 0.89rem;
+  font-weight: 540;
+}
+.body :is(input, select, textarea),
+.tools > label input,
+.search details :is(input, select) {
+  font: inherit;
+  font-weight: 400;
+  font-size: 0.95rem;
+  padding: 10px 12px;
+  border-color: var(--color-line-strong);
+  min-width: 0;
+}
+.body textarea {
+  min-height: 0;
+  line-height: 1.45;
+  display: block;
+}
+.body textarea[name='content'],
+.preview {
+  min-height: 135px;
+}
+.preview {
+  background: var(--color-bg-deep);
+  border: 1px solid var(--color-line);
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.body .line label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.line {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.advanced {
+  border-top: 1px solid var(--color-line);
+  padding-top: 14px;
+}
+.advanced > div {
+  margin-top: 14px;
+}
+.advanced label:last-child {
+  grid-column: 1/-1;
+}
+.editor small,
+.hint,
+.recent small {
+  font-size: 0.84rem;
+  color: var(--color-ink-secondary);
+  font-weight: 400;
+}
+.advanced summary,
+.search summary {
+  cursor: pointer;
+  font-size: 0.91rem;
+  color: var(--color-ink-secondary);
+}
+.errors,
+.editor > [role='alert'] {
+  font-size: 0.87rem;
+  padding: 10px 28px;
+  overflow: auto;
+  max-height: 25dvh;
+  flex: none;
+  margin: 0;
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+.primary,
+.textButton {
+  font: inherit;
+  border: none;
+  cursor: pointer;
+}
+.primary {
+  background: #ff943d;
+  color: #1a0c00;
+  padding: 12px 19px;
+  font-size: 0.93rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.primary:hover {
+  background: #ffab66;
+}
+.primary:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.textButton {
+  background: none;
+  color: var(--color-accent-text);
+  padding: 3px 0;
+  font-size: 0.9rem;
+}
+.textButton:hover {
+  text-decoration: underline;
+}
+.search {
+  display: grid;
+  gap: 28px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.search form {
+  position: relative;
+}
+.query {
+  gap: 10px;
+  align-items: stretch;
+}
+.query label {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 16px;
+  color: var(--color-ink-secondary);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-bg-deep);
+}
+.query label:focus-within {
+  border-color: var(--color-accent-text);
+}
+.query input {
+  width: 100%;
+  min-width: 0;
+  height: 54px;
+  font: inherit;
+  font-size: 1.07rem;
+  outline: none;
+  border: none;
+  color: var(--color-ink);
+  background: none;
+}
+.query button {
+  padding-inline: 28px;
+}
+.tools {
+  margin-top: 18px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.tools > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--color-ink-secondary);
+}
+.tools > label input {
+  width: 215px;
+}
+.modes {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 2px;
+}
+.modes label {
+  position: relative;
+}
+.modes input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.modes span {
+  display: block;
+  cursor: pointer;
+  padding: 10px 15px;
+  font-size: 0.94rem;
+  color: var(--color-ink-secondary);
+}
+.modes input:focus-visible + span {
+  outline: 2px solid var(--color-accent-text);
+}
+.modes input:checked + span {
+  box-shadow: inset 0 -2px currentColor;
+  color: var(--color-accent-text);
+}
+.modes span:hover,
+.recent a:hover {
+  background: var(--color-hover);
+}
+.modes input:disabled + span {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.hint {
+  margin: 10px 0 16px;
+}
+.search details label > span {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 0.87rem;
+  color: var(--color-ink-secondary);
+}
+.search form > .textButton {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+.search form:has(details[open]) > .textButton {
+  position: static;
+  margin-top: 12px;
+}
+.recent {
+  border-top: 1px solid var(--color-line);
+  padding-top: 24px;
+}
+.recent h2 {
+  margin-bottom: 12px;
+}
+.recent a {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid var(--color-line);
+  padding: 18px 8px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.recent a span:last-child,
+.search li a:hover {
+  color: var(--color-accent-text);
+}
+.search li a {
+  color: inherit;
+}
+@media (max-width: 650px) {
+  .body,
+  .heading,
+  .footer {
+    padding: 14px 16px;
+  }
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .footer {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .footer small {
+    width: 100%;
+  }
+  .body .line small {
+    display: none;
+  }
+  .query button {
+    padding-inline: 12px;
+  }
+  .query label {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  .query input {
+    font-size: 1rem;
+  }
+  .modes span {
+    padding-inline: 9px;
+  }
+  .tools > label {
+    width: 100%;
+  }
+  .tools > label input {
+    flex: 1;
+  }
+  .recent a {
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .recent a small {
+    grid-row: 2;
+  }
+  .recent a span:last-child {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+}
+
+.context {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-ink-secondary);
+  font-size: 0.9rem;
+}
+.search li a {
+  text-decoration: none;
+}
+.search li a:hover {
+  text-decoration: underline;
+}

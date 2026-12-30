@@ -1,163 +1,187 @@
-import { useMemo } from 'react';
+import { useRef } from 'react';
+import { SearchIcon, RotateIcon } from '@/components/icons/icons';
+import { useSearchFocusShortcut } from '@/hooks/useSearchFocusShortcut';
+import ui from './Review.module.css';
+
 import { Button } from '@/components/atoms/Button/Button';
 import { describePersonalError } from './api';
 import { RepositoryPanel } from './RepositoryPanel';
 import {
   useAgentProposalsQuery,
-  useGraphQuery,
   useIndexQuery,
   useMemoriesQuery,
   useRepositoryQuery,
 } from './queries';
 import styles from './personal.module.css';
 
+function DocumentIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="18"
+      height="20"
+      viewBox="0 0 18 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+    >
+      <path d="M3 1h7l5 5v13H3zM10 1v5h5" />
+    </svg>
+  );
+}
+
 /** Live dashboard over the verified personal endpoints. No placeholder data. */
 export function Dashboard({
   onNavigate,
 }: {
-  onNavigate: (section: 'memories' | 'proposals' | 'search' | 'archive', detail?: string) => void;
+  onNavigate: (
+    section: 'memories' | 'proposals' | 'search' | 'archive',
+    detail?: string,
+  ) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  useSearchFocusShortcut(input);
   const repository = useRepositoryQuery();
   const ready = repository.data?.status === 'ready';
   const memories = useMemoriesQuery({ limit: 50 }, ready);
-  const graph = useGraphQuery({}, ready);
   const index = useIndexQuery(ready);
   const proposals = useAgentProposalsQuery(ready);
 
-  const stats = useMemo(() => {
-    const items = memories.data?.items ?? [];
-    const projects = new Set<string>();
-    for (const item of items) {
-      if (item.projectId) projects.add(item.projectId);
-    }
-    return {
-      active: items.length,
-      projects: projects.size,
-      connections: graph.data?.relationships.length ?? 0,
-      indexed: index.data?.indexed ?? 0,
-      documents: index.data?.documents ?? 0,
-      pendingProposals: proposals.data?.pendingCount ?? 0,
-    };
-  }, [memories.data, graph.data, index.data, proposals.data]);
-
+  const pending = proposals.data?.pendingCount ?? 0;
   const recent = memories.data?.items.slice(0, 6) ?? [];
 
+  if (!ready) return <RepositoryPanel />;
+
   return (
-    <div className={styles.view}>
-      <RepositoryPanel />
-
-      {ready && (
-        <section className={styles.panel} aria-labelledby="dashboard-stats">
-          <div className={styles.panelHeader}>
-            <h2 id="dashboard-stats" className={styles.panelTitle}>
-              At a glance
-            </h2>
-            <Button
-              variant="quiet"
-              onClick={() => {
-                void memories.refetch();
-                void graph.refetch();
-                void index.refetch();
-                void proposals.refetch();
-              }}
-            >
-              Refresh
-            </Button>
-          </div>
-          {memories.isError ? (
-            <p className={styles.error} role="alert">
-              {describePersonalError(memories.error)}
-            </p>
-          ) : (
-            <div className={styles.grid}>
-              <div className={styles.stat}>
-                <span className={styles.statValue}>{stats.active}</span>
-                <span className={styles.statLabel}>Active memories</span>
-              </div>
-              <div className={styles.stat}>
-                <span className={styles.statValue}>{stats.projects}</span>
-                <span className={styles.statLabel}>Projects</span>
-              </div>
-              <div className={styles.stat}>
-                <span className={styles.statValue}>{stats.connections}</span>
-                <span className={styles.statLabel}>Relationships</span>
-              </div>
-              <div className={styles.stat}>
-                <span className={styles.statValue}>{stats.indexed}</span>
-                <span className={styles.statLabel}>Indexed for search</span>
-              </div>
-              <div className={styles.stat}>
-                <span className={styles.statValue}>{stats.pendingProposals}</span>
-                <span className={styles.statLabel}>Pending proposals</span>
-              </div>
-            </div>
-          )}
-          {index.data && !index.data.integrity && (
-            <p className={styles.notice}>
-              {index.data.recovering || index.data.readiness === 'recovering'
-                ? 'Derived search index recovery is in progress. Readiness refreshes automatically.'
-                : 'The keyword index reports inconsistency. Open Search to inspect or rebuild it.'}
-            </p>
-          )}
-        </section>
+    <div className={ui.dashboard}>
+      <form
+        className={ui.search}
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onNavigate('search', input.current?.value.trim());
+        }}
+      >
+        <button aria-label="Search memories">
+          <SearchIcon size={21} />
+        </button>
+        <input
+          ref={input}
+          type="search"
+          placeholder="Search memories…"
+          aria-label="Search memories"
+        />
+        <kbd>Ctrl K</kbd>
+      </form>
+      {index.data && !index.data.integrity && (
+        <p className={styles.notice} role="status">
+          {index.data.recovering || index.data.readiness === 'recovering'
+            ? 'Search index recovery in progress.'
+            : 'The search index needs attention. Open Search to check it.'}
+        </p>
       )}
-
-      {ready && (
-        <section className={styles.panel} aria-labelledby="dashboard-recent">
+      <div className={ui.columns}>
+        <section aria-labelledby="dashboard-recent">
           <div className={styles.panelHeader}>
-            <h2 id="dashboard-recent" className={styles.panelTitle}>
+            <h2 id="dashboard-recent" className={ui.heading}>
               Recent memories
             </h2>
             <Button variant="quiet" onClick={() => onNavigate('memories')}>
-              Browse all
+              Browse all →
             </Button>
           </div>
-          {recent.length === 0 ? (
-            <p className={styles.empty}>
-              No memories yet. Open Memories to prepare your first one.
+          {memories.isLoading ? (
+            <p role="status">Loading memories…</p>
+          ) : memories.isError ? (
+            <p className={styles.error} role="alert">
+              {describePersonalError(memories.error)}
             </p>
+          ) : recent.length === 0 ? (
+            <p className={styles.empty}>No memories yet.</p>
           ) : (
-            <ul className={styles.list}>
+            <ul className={ui.list}>
               {recent.map((memory) => (
                 <li key={memory.id}>
                   <button
                     type="button"
-                    className={styles.listItem}
+                    className={ui.row}
                     onClick={() => onNavigate('memories', memory.id)}
                   >
-                    <span className={styles.itemTitle}>
-                      <span>{memory.title}</span>
-                      <span className={styles.tag}>{memory.knowledgeType}</span>
+                    <DocumentIcon />
+                    <span>
+                      <strong>{memory.title}</strong>
+                      <small>
+                        {memory.projectId ?? 'Workspace'} ·{' '}
+                        {memory.knowledgeType.replace(/_/g, ' ')}
+                      </small>
                     </span>
-                    <span className={styles.itemMeta}>
-                      <span>{new Date(memory.createdAt).toLocaleString()}</span>
-                      {memory.projectId && <span>project {memory.projectId}</span>}
-                      <span>rev {memory.revision}</span>
-                    </span>
-                    <span className={styles.snippet}>{memory.summary}</span>
+                    <time dateTime={memory.createdAt}>
+                      {new Date(memory.createdAt).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </time>
                   </button>
                 </li>
               ))}
             </ul>
           )}
         </section>
-      )}
-
-      <section className={styles.panel} aria-labelledby="dashboard-actions">
-        <h2 id="dashboard-actions" className={styles.panelTitle}>
-          Quick actions
-        </h2>
+        <section>
+          <h2 className={ui.heading}>
+            Pending proposals {proposals.data && <span>{pending}</span>}
+          </h2>
+          {proposals.isLoading ? (
+            <p role="status">Loading proposals…</p>
+          ) : proposals.isError ? (
+            <p role="alert">{describePersonalError(proposals.error)}</p>
+          ) : pending === 0 ? (
+            <p className={styles.empty}>No pending proposals.</p>
+          ) : (
+            <ul className={ui.list}>
+              {proposals.data?.items.slice(0, 4).map((item) => (
+                <li key={item.token}>
+                  <button
+                    className={ui.row}
+                    onClick={() => onNavigate('proposals', item.token)}
+                  >
+                    <DocumentIcon />
+                    <span>
+                      <strong>{item.title}</strong>
+                      <small>{item.projectId ?? 'Workspace'}</small>
+                    </span>
+                    <span aria-hidden="true">›</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button className={ui.primary} onClick={() => onNavigate('proposals')}>
+            Review proposals →
+          </button>
+        </section>
+      </div>
+      <div className={ui.footer}>
+        <span className={styles.muted} data-testid="repository-status">
+          Repository ready
+        </span>
         <div className={styles.actions}>
-          <Button variant="solid" onClick={() => onNavigate('memories')}>
-            Browse memories
+          <Button variant="quiet" onClick={() => onNavigate('archive')}>
+            Archive
           </Button>
-          <Button onClick={() => onNavigate('proposals')}>
-            Review proposals{stats.pendingProposals > 0 ? ` (${stats.pendingProposals})` : ''}
+          <Button
+            variant="quiet"
+            onClick={() => {
+              void repository.refetch();
+              void memories.refetch();
+              void index.refetch();
+              void proposals.refetch();
+            }}
+          >
+            <RotateIcon size={16} /> Refresh
           </Button>
-          <Button onClick={() => onNavigate('search')}>Search</Button>
-          <Button onClick={() => onNavigate('archive')}>Archive and restore</Button>
         </div>
-      </section>
+      </div>
     </div>
   );
 }

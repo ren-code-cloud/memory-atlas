@@ -8,10 +8,7 @@ import { VIZ_MOTION, type VizPalette } from './vizTheme';
 interface ConnectionsProps {
   model: VisualizationModel;
   palette: VizPalette;
-  /** Selected memory + direct connections, or null when nothing is selected. */
-  emphasisIds: Set<string> | null;
-  /** Hovered memory + direct connections, or null when nothing is hovered. */
-  hoverIds: Set<string> | null;
+  activeId: string | null;
   /** Search-result ids currently emphasized. */
   focusIds: Set<string> | null;
   connectionsVisible: boolean;
@@ -24,7 +21,7 @@ interface ConnectionsProps {
  *  - Base layer: every edge. Idle edges are clearly visible quiet ink (they
  *    must never disappear); while a selection is active unrelated edges
  *    recede; hovered/selected/search-adjacent edges lift.
- *  - Emphasis overlay: edges inside the active selection, in the warm accent
+ *  - Emphasis overlay: confirmed edges touching the active node, in the warm accent
  *    at full strength on their own material.
  *
  * Color buffers rebuild only when emphasis or theme actually changes.
@@ -32,8 +29,7 @@ interface ConnectionsProps {
 export function Connections({
   model,
   palette,
-  emphasisIds,
-  hoverIds,
+  activeId,
   focusIds,
   connectionsVisible,
 }: ConnectionsProps) {
@@ -65,7 +61,7 @@ export function Connections({
     return geo;
   }, [positions]);
 
-  const hasEmphasis = emphasisIds !== null;
+  const hasEmphasis = activeId !== null;
 
   // Recolor the base layer and reindex the accent overlay when emphasis,
   // hover, or theme changes; no per-frame buffer work.
@@ -78,18 +74,12 @@ export function Connections({
       const source = model.nodes[edge.sourceIndex];
       const target = model.nodes[edge.targetIndex];
 
-      const inSelectionEmphasis =
-        emphasisIds !== null &&
-        emphasisIds.has(source.id) &&
-        emphasisIds.has(target.id);
-      const inHover =
-        hoverIds !== null && (hoverIds.has(source.id) || hoverIds.has(target.id));
       const inSearchFocus =
         focusIds !== null && (focusIds.has(source.id) || focusIds.has(target.id));
 
       const isInferred = edge.origin === 'inferred';
 
-      if (inSelectionEmphasis) {
+      if (activeId === source.id || activeId === target.id) {
         // Confirmed edges brighten with the accent overlay; inferred edges
         // stay visibly softer so confirmed canonical links remain distinct.
         color.copy(palette.accentConnected);
@@ -98,11 +88,8 @@ export function Connections({
         } else {
           accentIndices.push(i * 2, i * 2 + 1);
         }
-      } else if (emphasisIds !== null) {
+      } else if (activeId !== null) {
         color.copy(palette.lineDimmed);
-      } else if (inHover) {
-        color.copy(palette.accentConnected);
-        if (isInferred) color.lerp(palette.lineIdle, 0.45);
       } else if (inSearchFocus) {
         color.copy(palette.accentConnected);
         if (isInferred) color.lerp(palette.lineIdle, 0.45);
@@ -120,7 +107,7 @@ export function Connections({
     accentGeometry.setIndex(
       new BufferAttribute(new Uint16Array(accentIndices), 1),
     );
-  }, [model, emphasisIds, hoverIds, focusIds, palette, baseGeometry, accentGeometry]);
+  }, [model, activeId, focusIds, palette, baseGeometry, accentGeometry]);
 
   const baseTargetOpacity = !connectionsVisible
     ? 0.06
@@ -137,7 +124,6 @@ export function Connections({
     const accent = accentMaterialRef.current;
     if (base) {
       base.opacity += (baseTargetOpacity - base.opacity) * k;
-      base.color.lerp(palette.lineIdle, k);
     }
     if (accent) {
       accent.opacity += (accentTargetOpacity - accent.opacity) * k;

@@ -1,3 +1,5 @@
+import ui from './Compose.module.css';
+import { ProjectField, readable } from './ProjectField';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/atoms/Button/Button';
 import { MarkdownView } from '@/features/archive/markdown';
@@ -57,6 +59,7 @@ function splitList(value: string): string[] {
 /** Prepare a creation or edit proposal. It never writes canonical memory. */
 export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormProps) {
   const [form, setForm] = useState<FormState>(() => initialState(initial));
+  const [attempted, setAttempted] = useState(false);
   const [preview, setPreview] = useState(false);
   const create = useCreateProposal();
   const edit = useEditProposal(initial?.id ?? '');
@@ -82,7 +85,12 @@ export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormPro
   if (featureIds.length > 32) {
     problems.push('At most 32 feature identifiers.');
   }
-  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+  if (
+    !form.confidence.trim() ||
+    !Number.isFinite(confidence) ||
+    confidence < 0 ||
+    confidence > 1
+  ) {
     problems.push('Confidence must be between 0 and 1.');
   }
 
@@ -102,6 +110,7 @@ export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormPro
   }, [dirty]);
 
   const close = () => {
+    if (mutation.isPending) return;
     if (dirty && !window.confirm('Discard this unsaved draft?')) return;
     onClose();
   };
@@ -110,7 +119,11 @@ export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormPro
     setForm((current) => ({ ...current, [key]: value }));
 
   const submit = () => {
-    if (problems.length > 0 || mutation.isPending) return;
+    setAttempted(true);
+    if (problems.length > 0 || mutation.isPending) {
+      setPreview(false);
+      return;
+    }
     const draft: DraftInput = {
       title: form.title,
       summary: form.summary,
@@ -127,24 +140,25 @@ export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormPro
         { onSuccess: onProposal },
       );
     } else if (initial) {
-      edit.mutate(
-        { expectedIntegrity: initial.integrity, draft },
-        { onSuccess: onProposal },
-      );
+      edit.mutate({ expectedIntegrity: initial.integrity, draft }, { onSuccess: onProposal });
     }
   };
 
   return (
-    <div className={styles.modalBackdrop} role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) close();
-    }}>
+    <div
+      className={styles.modalBackdrop}
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
       <div
-        className={styles.modal}
+        className={ui.editor}
         role="dialog"
         aria-modal="true"
         aria-labelledby="memory-form-title"
       >
-        <div className={styles.modalHeader}>
+        <div className={ui.heading}>
           <h3 id="memory-form-title" className={styles.modalTitle}>
             {mode === 'create' ? 'New memory' : 'Edit memory'}
           </h3>
@@ -152,127 +166,152 @@ export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormPro
             Close
           </Button>
         </div>
-        <p className={styles.notice}>
-          Preparing a proposal writes nothing. The exact change is reviewed and approved
-          before publication.
-        </p>
-        <div className={styles.formGrid}>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Title</span>
+
+        <div className={ui.body}>
+          <label>
+            Title
             <input
+              autoFocus
+              required
               name="title"
               className={styles.input}
               value={form.title}
+              placeholder="Give this memory a short name"
               maxLength={200}
               onChange={(event) => update('title', event.target.value)}
             />
           </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Project (optional)</span>
-            <input
-              name="projectId"
-              className={styles.input}
+          <div className={ui.pair}>
+            <ProjectField
               value={form.projectId}
-              onChange={(event) => update('projectId', event.target.value)}
-              placeholder="project id"
+              onChange={(value) => update('projectId', value)}
               disabled={mode === 'edit'}
             />
-          </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Knowledge type</span>
-            <select
-              name="knowledgeType"
-              className={styles.select}
-              value={form.knowledgeType}
-              onChange={(event) => update('knowledgeType', event.target.value as KnowledgeType)}
-            >
-              {KNOWLEDGE_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Importance</span>
-            <select
-              name="importance"
-              className={styles.select}
-              value={form.importance}
-              onChange={(event) => update('importance', event.target.value as Importance)}
-            >
-              {IMPORTANCE_LEVELS.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Confidence (0 to 1)</span>
-            <input
-              name="confidence"
-              className={styles.input}
-              type="number"
-              min={0}
-              max={1}
-              step={0.05}
-              value={form.confidence}
-              onChange={(event) => update('confidence', event.target.value)}
+            <label>
+              Knowledge type
+              <select
+                name="knowledgeType"
+                className={styles.select}
+                value={form.knowledgeType}
+                onChange={(e) => update('knowledgeType', e.target.value as KnowledgeType)}
+              >
+                {KNOWLEDGE_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {readable(type)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Summary
+            <textarea
+              required
+              name="summary"
+              className={styles.textarea}
+              rows={2}
+              placeholder="What should your assistant remember?"
+              maxLength={2000}
+              value={form.summary}
+              onChange={(event) => update('summary', event.target.value)}
             />
           </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Tags (comma separated)</span>
+          <div>
+            <div className={ui.line}>
+              <label htmlFor="memory-content">
+                Content{' '}
+                <small>
+                  {form.content
+                    ? form.content.length.toLocaleString() + ' characters'
+                    : 'Markdown supported'}
+                </small>
+              </label>
+              <button
+                type="button"
+                className={ui.textButton}
+                aria-pressed={preview}
+                onClick={() => setPreview(!preview)}
+              >
+                {preview ? 'Write' : 'Show preview'}
+              </button>
+            </div>
+            {preview ? (
+              <div className={ui.preview} aria-label="Markdown preview">
+                {form.content ? (
+                  <MarkdownView markdown={form.content} />
+                ) : (
+                  'Write some content to preview it here.'
+                )}
+              </div>
+            ) : (
+              <textarea
+                id="memory-content"
+                required
+                name="content"
+                className={styles.textarea}
+                rows={6}
+                placeholder="Add the details, reasoning or steps worth keeping."
+                value={form.content}
+                onChange={(event) => update('content', event.target.value)}
+              />
+            )}
+          </div>
+          <label>
+            Tags (optional)
             <input
               name="tags"
               className={styles.input}
+              placeholder="Separate tags with commas"
               value={form.tags}
               onChange={(event) => update('tags', event.target.value)}
             />
           </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Feature ids (comma separated)</span>
-            <input
-              name="featureIds"
-              className={styles.input}
-              value={form.featureIds}
-              onChange={(event) => update('featureIds', event.target.value)}
-            />
-          </label>
+          <details className={ui.advanced}>
+            <summary>Advanced settings</summary>
+            <div className={ui.pair}>
+              <label>
+                Importance
+                <select
+                  name="importance"
+                  className={styles.select}
+                  value={form.importance}
+                  onChange={(e) => update('importance', e.target.value as Importance)}
+                >
+                  {IMPORTANCE_LEVELS.map((level) => (
+                    <option key={level} value={level}>
+                      {readable(level)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Confidence (0 to 1)
+                <input
+                  name="confidence"
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  className={styles.input}
+                  value={form.confidence}
+                  onChange={(e) => update('confidence', e.target.value)}
+                />
+              </label>
+              <label>
+                Feature IDs
+                <input
+                  name="featureIds"
+                  className={styles.input}
+                  placeholder="Separate IDs with commas"
+                  value={form.featureIds}
+                  onChange={(e) => update('featureIds', e.target.value)}
+                />
+              </label>
+            </div>
+          </details>
         </div>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Summary</span>
-          <textarea
-            name="summary"
-            className={styles.textarea}
-            style={{ minHeight: 72 }}
-            value={form.summary}
-            maxLength={2000}
-            onChange={(event) => update('summary', event.target.value)}
-          />
-        </label>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Content (Markdown)</span>
-          <textarea
-            name="content"
-            className={styles.textarea}
-            value={form.content}
-            onChange={(event) => update('content', event.target.value)}
-          />
-        </label>
-        <div className={styles.row}>
-          <Button variant="quiet" aria-pressed={preview} onClick={() => setPreview((value) => !value)}>
-            {preview ? 'Hide preview' : 'Show preview'}
-          </Button>
-          <span className={styles.muted}>{form.content.length} characters</span>
-        </div>
-        {preview && (
-          <div className={styles.markdown} aria-label="Markdown preview">
-            <MarkdownView markdown={form.content} />
-          </div>
-        )}
-        {problems.length > 0 && (
-          <ul className={styles.error} role="alert">
+        {attempted && problems.length > 0 && (
+          <ul className={ui.errors} role="alert">
             {problems.map((problem) => (
               <li key={problem}>{problem}</li>
             ))}
@@ -283,21 +322,23 @@ export function MemoryForm({ mode, initial, onClose, onProposal }: MemoryFormPro
             {describePersonalError(mutation.error)}
           </p>
         )}
-        <div className={styles.modalFooter}>
+        <div className={ui.footer}>
+          <small>You’ll review this draft before publishing.</small>
           <Button variant="quiet" onClick={close}>
             Cancel
           </Button>
-          <Button
-            variant="solid"
-            disabled={problems.length > 0 || mutation.isPending}
+          <button
+            type="button"
+            className={ui.primary}
+            disabled={mutation.isPending}
             onClick={submit}
           >
             {mutation.isPending
-              ? 'Preparingâ€¦'
+              ? 'Preparing…'
               : mode === 'create'
                 ? 'Prepare creation'
                 : 'Prepare edit'}
-          </Button>
+          </button>
         </div>
       </div>
     </div>

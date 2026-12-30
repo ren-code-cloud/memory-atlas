@@ -56,13 +56,9 @@ export function LoginScreen({ notice }: { notice: string | null }) {
         <header className={styles.brand}>
           <AuthMark />
           <span className={styles.brandName}>Memory Atlas</span>
-          <span className={styles.brandTag}>Personal</span>
         </header>
 
-        <div className={styles.intro}>
-          <h1 className={styles.title}>Sign in</h1>
-          <p className={styles.subtitle}>Your memories stay on this machine.</p>
-        </div>
+        <h1 className={styles.title}>Sign in</h1>
 
         {notice !== null && (
           <p className={styles.notice} role="status">
@@ -129,8 +125,6 @@ export function LoginScreen({ notice }: { notice: string | null }) {
             </Button>
           </div>
         </form>
-
-        <p className={styles.footnote}>Local-first. No cloud account required.</p>
       </main>
     </div>
   );

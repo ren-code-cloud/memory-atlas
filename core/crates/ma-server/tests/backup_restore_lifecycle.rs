@@ -118,6 +118,96 @@ fn free_loopback_port() -> u16 {
     listener.local_addr().expect("address").port()
 }
 
+#[test]
+fn offline_recovery_preserves_identity_and_requires_backup() {
+    use ma_identity::{DeploymentRoot, PasswordAuthority};
+    use std::ffi::OsStr;
+    let fixture = TempDir::create("recovery");
+    let root = fixture.path().join("deployment");
+    let backup = fixture.path().join("snapshot");
+    let old = "first@example.org";
+    let new = "replacement@example.org";
+    let replacement = "second synthetic test passphrase";
+    let (ok, _, error) = run(
+        &[
+            OsStr::new("init"),
+            OsStr::new("--data-root"),
+            root.as_os_str(),
+            OsStr::new("--full-name"),
+            OsStr::new("Fixture"),
+            OsStr::new("--email"),
+            OsStr::new(old),
+        ],
+        Some(PASSWORD),
+    );
+    assert!(ok, "{error}");
+    let deployment = DeploymentRoot::for_test(root.clone());
+    let authority = PasswordAuthority::open(&deployment).unwrap();
+    let original = authority.authenticate(old, PASSWORD).unwrap();
+    let note = root.join("repositories/fixture/memories/test.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "fixture note").unwrap();
+    let recover = || {
+        run(
+            &[
+                OsStr::new("recover"),
+                OsStr::new("--data-root"),
+                root.as_os_str(),
+                OsStr::new("--email"),
+                OsStr::new(new),
+                OsStr::new("--out"),
+                backup.as_os_str(),
+            ],
+            Some(replacement),
+        )
+    };
+    assert!(!recover().0);
+    assert!(!backup.exists());
+    drop(authority);
+    std::fs::write(&backup, "occupied").unwrap();
+    assert!(!recover().0);
+    std::fs::remove_file(&backup).unwrap();
+    let db = || rusqlite::Connection::open(root.join("accounts.sqlite3")).unwrap();
+    db().execute_batch(
+        "INSERT INTO user_sessions(session_id,user_id,token_hash,auth_method,created_at,
+          expires_at,idle_expires_at,last_used_at)
+         SELECT 'fixture',user_id,lower(hex(randomblob(32))),'password',created_at,
+          created_at,created_at,created_at FROM users;
+         INSERT INTO password_reset_tokens(reset_id,user_id,token_hash,created_at,expires_at)
+         SELECT 'future',user_id,lower(hex(randomblob(32))),
+         '2999-01-01T00:00:00Z','2999-01-02T00:00:00Z' FROM users;",
+    )
+    .unwrap();
+    let revoked = || {
+        db().query_row(
+            "SELECT revoked_at IS NOT NULL FROM user_sessions WHERE session_id='fixture'",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()
+    };
+    assert!(!recover().0);
+    assert!(!revoked());
+    std::fs::rename(&backup, fixture.path().join("failed-attempt")).unwrap();
+    db().execute_batch("DELETE FROM password_reset_tokens WHERE reset_id='future'")
+        .unwrap();
+    let before = PasswordAuthority::open(&deployment).unwrap();
+    assert!(before.authenticate(old, PASSWORD).is_ok());
+    drop(before);
+    let (ok, _, error) = recover();
+    assert!(ok, "{error}");
+    assert!(ma_server::backup::verify_backup(&backup).unwrap().passed);
+    assert!(revoked());
+    let after = PasswordAuthority::open(&deployment).unwrap();
+    assert!(after.authenticate(old, PASSWORD).is_err());
+    assert!(after.authenticate(new, PASSWORD).is_err());
+    assert_eq!(
+        after.authenticate(new, replacement).unwrap().user_id(),
+        original.user_id()
+    );
+    assert_eq!(std::fs::read_to_string(note).unwrap(), "fixture note");
+}
+
 fn wait_for_health(port: u16) -> bool {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {

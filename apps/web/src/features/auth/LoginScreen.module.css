@@ -31,31 +31,9 @@
   letter-spacing: var(--tracking-tight);
 }
 
-.brandTag {
-  font-size: 0.625rem;
-  font-weight: 600;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--color-ink-muted);
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
-  padding: 2px 8px;
-}
-
-.intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 .title {
   font-size: var(--text-xl);
   color: var(--color-ink);
-}
-
-.subtitle {
-  font-size: var(--text-sm);
-  color: var(--color-ink-muted);
 }
 
 .notice,
@@ -153,18 +131,8 @@
   padding: 10px 16px;
 }
 
-.footnote {
-  font-size: var(--text-xs);
-  color: var(--color-ink-faint);
-  text-align: center;
-}
-
 @media (max-width: 479px) {
   .panel {
     gap: var(--space-4);
-  }
-
-  .brandTag {
-    display: none;
   }
 }
